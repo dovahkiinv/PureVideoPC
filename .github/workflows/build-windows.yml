@@ -1,4 +1,4 @@
-name: Build PureVideo Desktop
+name: Build PureVideo Windows
 
 on:
   workflow_dispatch:
@@ -10,7 +10,10 @@ on:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    # Flutter 3.32.6 selects a Visual Studio 2019 CMake generator on windows-latest,
+    # which fails because that image does not provide a matching VS 2019 instance.
+    # Pin the runner to the VS 2022 image supported by this Flutter SDK.
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,44 +40,46 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows release
-        run: flutter build windows --release
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'flutter-build-windows.log'
+          & flutter build windows --release 2>&1 | Tee-Object -FilePath $log
+          $buildExitCode = $LASTEXITCODE
+
+          if ($buildExitCode -ne 0) {
+            $diagnosticLines = @(
+              Select-String -Path $log -Pattern '(?i)(CMake Error|error C\d+|fatal error|FAILED:|Could NOT find|Error:|Exception|ninja: build stopped)' -Context 2, 4 |
+                ForEach-Object { $_.ToString(); $_.Context.PreContext; $_.Context.PostContext }
+            )
+            if ($diagnosticLines.Count -eq 0) {
+              $diagnosticLines = @(Get-Content -Path $log -Tail 60)
+            }
+            $diagnostics = [string]::Join("`n", $diagnosticLines)
+            if ($diagnostics.Length -gt 4000) {
+              $diagnostics = $diagnostics.Substring(0, 4000) + "`n...[truncated]"
+            }
+            $diagnostics = $diagnostics.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows build diagnostics::$diagnostics"
+            exit $buildExitCode
+          }
+
+      - name: Verify portable build
+        shell: pwsh
+        run: |
+          $releaseDirectory = 'build/windows/x64/runner/Release'
+          $executable = Join-Path $releaseDirectory 'PureVideo.exe'
+          if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+            throw "Expected portable executable was not produced: $executable"
+          }
+          $releaseFiles = @(Get-ChildItem -LiteralPath $releaseDirectory -File -Recurse)
+          if ($releaseFiles.Count -eq 0) {
+            throw "The Release directory contains no files: $releaseDirectory"
+          }
+          Write-Host "Portable build verified: $($releaseFiles.Count) files, including PureVideo.exe."
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Windows
-          path: build/windows/x64/runner/Release/**
-          if-no-files-found: error
-
-  build-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # libsecret-1-dev wymagane przez flutter_secure_storage_linux
-      # (pkg_check_modules(libsecret-1 REQUIRED)) — bez tego CMake konfiguracja
-      # pada z exit 1.
-      - name: Install GTK build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.32.6
-          channel: stable
-
-      - name: Flutter pub get
-        run: flutter pub get
-
-      - name: Build Linux release
-        run: flutter build linux --release
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PureVideo-Linux
-          path: build/linux/x64/release/bundle/**
+          path: build/windows/x64/runner/Release
           if-no-files-found: error

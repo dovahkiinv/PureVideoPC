@@ -354,15 +354,7 @@ class _PlayerViewState extends State<PlayerView> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocConsumer<PlayerBloc, PlayerState>(
-      listenWhen: (prev, curr) => prev.errorMessage != curr.errorMessage,
-      listener: (context, state) {
-        if (state.errorMessage != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(state.errorMessage!)),
-          );
-        }
-      },
+    return BlocBuilder<PlayerBloc, PlayerState>(
       buildWhen: (prev, curr) =>
           prev.isLoading != curr.isLoading ||
           prev.errorMessage != curr.errorMessage ||
@@ -414,13 +406,43 @@ class _PlayerViewState extends State<PlayerView> {
   }
 
   Widget _buildErrorView(BuildContext context, PlayerState state) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: ErrorView(
-        message: state.errorMessage!,
-        onRetry: () {
-          context.read<PlayerBloc>().add(const LoadVideoSources());
-        },
+    void goBack() {
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/');
+      }
+    }
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.escape ||
+                event.logicalKey == LogicalKeyboardKey.goBack)) {
+          goBack();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          title: const Text('Odtwarzanie'),
+          leading: IconButton(
+            tooltip: 'Wróć do filmu',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: goBack,
+          ),
+        ),
+        body: ErrorView(
+          message: state.errorMessage!,
+          onRetry: () {
+            context.read<PlayerBloc>().add(const LoadVideoSources());
+          },
+        ),
       ),
     );
   }

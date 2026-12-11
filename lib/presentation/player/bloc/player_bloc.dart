@@ -519,9 +519,24 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
 
         add(InitializeVideoPlayer(source: selectedSource));
       } else {
+        // Distinguish "the site returned no links at all" from
+        // "links exist but neither Dart nor the Python resolver could
+        // resolve them" – the next screenshot of this message tells
+        // us exactly which branch failed.
+        final videoLinks = movieDetails.videoUrls ?? const <HostLink>[];
+        final linkCount = videoLinks.length;
+        final linkHosts = videoLinks
+            .map((link) => Uri.tryParse(link.url)?.host)
+            .whereType<String>()
+            .where((host) => host.isNotEmpty)
+            .toSet()
+            .join(', ');
+        final hostsLabel = linkHosts.isEmpty ? '' : ' ($linkHosts)';
         emit(state.copyWith(
           isLoading: false,
-          errorMessage: 'Nie znaleziono źródeł odtwarzania',
+          errorMessage: linkCount == 0
+              ? 'Brak linków na stronie – tytuł bez źródeł'
+              : 'Znaleziono $linkCount linków$hostsLabel, lecz nie udało się ich rozwiązać',
         ));
       }
     } catch (e) {
