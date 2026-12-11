@@ -24,6 +24,7 @@ import 'package:purevideo/presentation/player/bloc/player_state.dart';
 
 class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   static const MethodChannel _castChannel = MethodChannel('purevideo/cast');
+  static const MethodChannel _windowChannel = MethodChannel('purevideo/window');
 
   final WatchedService watchedService = getIt();
   final CastProxyService _castProxyService = getIt<CastProxyService>();
@@ -58,6 +59,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   int _lastEmittedSecond = -1;
   Duration _latestPosition = Duration.zero;
   bool _localMediaOpened = false;
+  bool? _pendingFullscreenState;
 
   PlayerBloc()
       : super(PlayerState(
@@ -116,7 +118,16 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   }
 
   @override
-  Future<void> close() {
+  Future<void> close() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      try {
+        await _windowChannel.invokeMethod<void>(
+          'setFullscreen',
+          const {'fullscreen': false},
+        );
+      } catch (_) {}
+    }
+
     try {
       _audioSession?.setActive(false);
     } catch (_) {}
@@ -147,7 +158,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
       state.castFramework.castContext.sessionManager.remoteMediaClient
           .onProgressUpdated = null;
     } catch (_) {}
-    return super.close();
+    await super.close();
   }
 
   Future<void> _initMediaKit() async {
@@ -925,7 +936,28 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     ToggleImmersiveMode event,
     Emitter<PlayerState> emit,
   ) async {
-    emit(state.copyWith(isImersive: !state.isImersive));
+    final currentFullscreen = _pendingFullscreenState ?? state.isImersive;
+    final isFullscreen = !currentFullscreen;
+    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
+    if (isWindows) {
+      _pendingFullscreenState = isFullscreen;
+      try {
+        await _windowChannel.invokeMethod<void>(
+          'setFullscreen',
+          {'fullscreen': isFullscreen},
+        );
+      } catch (error) {
+        if (_pendingFullscreenState == isFullscreen) {
+          _pendingFullscreenState = null;
+        }
+        debugPrint('Unable to change Windows fullscreen mode: $error');
+        return;
+      }
+    }
+    emit(state.copyWith(isImersive: isFullscreen));
+    if (isWindows && _pendingFullscreenState == isFullscreen) {
+      _pendingFullscreenState = null;
+    }
   }
 
   VideoController get controller => _controller;
