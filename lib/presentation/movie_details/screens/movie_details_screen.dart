@@ -153,6 +153,7 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                 url: s.url,
                 title: s.title,
                 imageUrl: s.imageUrl,
+                isSeries: s.isSeries,
               ))
           .toList(),
     );

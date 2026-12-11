@@ -29,14 +29,7 @@ class TvPreviewService extends ChangeNotifier {
 
   String _keyFor(MovieModel movie) {
     final norm = MergeService.normalizeTitle(movie.title);
-    final isSeries = movie.services.any((s) {
-      final cat = (s.category ?? '').toLowerCase();
-      final url = s.url.toLowerCase();
-      return cat.contains('serial') ||
-          url.contains('/s/') ||
-          url.contains('/serie/') ||
-          url.contains('serial');
-    });
+    final isSeries = movie.isSeries;
     return '$norm|${isSeries ? "s" : "m"}';
   }
 

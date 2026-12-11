@@ -66,19 +66,7 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
     super.dispose();
   }
 
-  bool _isSeriesMovie(MovieModel m) {
-    for (final s in m.services) {
-      final cat = (s.category ?? '').toLowerCase();
-      final url = s.url.toLowerCase();
-      if (cat.contains('serial') ||
-          url.contains('/s/') ||
-          url.contains('/serie/') ||
-          url.contains('serial')) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool _isSeriesMovie(MovieModel movie) => movie.isSeries;
 
   String _ageBadge(MovieModel movie) {
     final cats = movie.services.map((s) => (s.category ?? '').toLowerCase()).join(' ');

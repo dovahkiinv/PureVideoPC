@@ -27,19 +27,45 @@ class ServiceMovieModel {
   @HiveField(4)
   final String? category;
 
+  /// Explicit media type when a provider exposes it. Null keeps legacy
+  /// records compatible and lets the shared classifier use category/URL hints.
+  @HiveField(5)
+  final bool? isSeries;
+
   const ServiceMovieModel({
     required this.service,
     required this.url,
     required this.title,
     required this.imageUrl,
     this.category,
+    this.isSeries,
   });
+}
+
+final RegExp _seriesCategoryPattern = RegExp(
+  r'\b(?:serial\w*|serie|series)\b',
+  caseSensitive: false,
+);
+final RegExp _seriesUrlPattern = RegExp(
+  r'(?:^|[/_.:-])(?:serial\w*|serie|series)(?=$|[/_.:?&#=|,-])',
+  caseSensitive: false,
+);
+
+extension ServiceMovieModelType on ServiceMovieModel {
+  bool get isSeriesEntry {
+    final declaredType = isSeries;
+    if (declaredType != null) return declaredType;
+    if (_seriesCategoryPattern.hasMatch(category ?? '')) return true;
+    return _seriesUrlPattern.hasMatch(url);
+  }
 }
 
 @HiveType(typeId: 0)
 class MovieModel {
   @HiveField(0)
   final List<ServiceMovieModel> services;
+
+  bool get isSeries => services.any((service) => service.isSeriesEntry);
 
   static String normalizePosterUrl(String raw) {
     var u = raw.trim();

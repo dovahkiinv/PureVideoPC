@@ -81,13 +81,16 @@ class MergeService {
                   : oldSvc.imageUrl;
           final updatedServices =
               List<ServiceMovieModel>.from(existingMovie.services);
-          if (mergedCat != oldSvc.category || betterImg != oldSvc.imageUrl) {
+          if (mergedCat != oldSvc.category ||
+              betterImg != oldSvc.imageUrl ||
+              (oldSvc.isSeries == null && movie.isSeries != null)) {
             updatedServices[existingSvcIdx] = ServiceMovieModel(
               service: oldSvc.service,
               url: oldSvc.url,
               title: oldSvc.title,
               imageUrl: betterImg,
               category: mergedCat,
+              isSeries: oldSvc.isSeries ?? movie.isSeries,
             );
           }
           final sameServiceCount = updatedServices
@@ -121,14 +124,7 @@ class MergeService {
 
   List<MovieModel> get getMovies => _movies;
 
-  bool _isSeriesEntry(ServiceMovieModel m) {
-    final u = m.url.toLowerCase();
-    final c = (m.category ?? '').toLowerCase();
-    return u.contains('/serie/') ||
-        u.contains('/s/') ||
-        u.contains('serial') ||
-        c.contains('serial');
-  }
+  bool _isSeriesEntry(ServiceMovieModel movie) => movie.isSeriesEntry;
 
   static String normalizeTitle(String title) {
     final cached = _normCache[title];

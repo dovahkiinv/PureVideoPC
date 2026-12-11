@@ -63,6 +63,7 @@ class MoviesBloc extends Bloc<MoviesEvent, MoviesState> {
         if (sa[j].service != sb[j].service ||
             sa[j].url != sb[j].url ||
             sa[j].category != sb[j].category ||
+            sa[j].isSeries != sb[j].isSeries ||
             sa[j].imageUrl != sb[j].imageUrl) {
           return false;
         }

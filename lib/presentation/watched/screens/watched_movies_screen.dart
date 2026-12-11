@@ -109,6 +109,7 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
                               url: s.url,
                               title: s.title,
                               imageUrl: s.imageUrl,
+                              isSeries: s.isSeries,
                             ))
                         .toList(),
                   );
@@ -258,6 +259,7 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
                                         url: s.url,
                                         title: s.title,
                                         imageUrl: s.imageUrl,
+                                        isSeries: s.isSeries,
                                       ))
                                   .toList(),
                             );

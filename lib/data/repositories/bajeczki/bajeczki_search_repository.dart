@@ -86,6 +86,7 @@ class BajeczkiSearchRepository implements SearchRepository {
                   title: name,
                   imageUrl: poster,
                   category: 'Bajki dla dzieci|Seriale',
+                  isSeries: true,
                 );
               }
             }
@@ -130,6 +131,7 @@ class BajeczkiSearchRepository implements SearchRepository {
             title: title,
             imageUrl: poster,
             category: 'Familijne',
+            isSeries: false,
           ));
         }
       }

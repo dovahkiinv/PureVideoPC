@@ -143,6 +143,7 @@ class DocchiMovieRepository implements MovieRepository {
           title: title,
           imageUrl: cover,
           category: 'Anime|Seriale',
+          isSeries: true,
         ));
         if (results.length >= 28) break;
       }
@@ -178,6 +179,7 @@ class DocchiMovieRepository implements MovieRepository {
             title: title,
             imageUrl: cover,
             category: 'Anime',
+            isSeries: false,
           ));
         } else if (!isMovie && seriesAdded < 14) {
           seriesAdded++;
@@ -187,6 +189,7 @@ class DocchiMovieRepository implements MovieRepository {
             title: title,
             imageUrl: cover,
             category: 'Anime|Seriale',
+            isSeries: true,
           ));
         }
         if (movieAdded >= 18 && seriesAdded >= 14) break;

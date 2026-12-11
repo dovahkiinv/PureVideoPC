@@ -11,7 +11,7 @@ class SettingsService {
   static const String _isDarkModeKey = 'isDarkMode';
   static const String _isSystemBrightnessKey = 'isSystemBrightness';
   static const String _myListKey = 'myListJson';
-  static const String _cachedHomeMoviesKey = 'cachedHomeMoviesJson_v11';
+  static const String _cachedHomeMoviesKey = 'cachedHomeMoviesJson_v12';
   static const String _extraSourcesEnabledKey = 'extraSourcesEnabled';
   static const String _remoteSourcesKey = 'remoteExtraSourcesJson';
   static const String _localSourcesKey = 'localExtraSourcesJson';
@@ -76,6 +76,7 @@ class SettingsService {
                     title: title,
                     imageUrl: imageUrl,
                     category: s['category']?.toString(),
+                    isSeries: s['isSeries'] as bool?,
                   );
                 })
                 .whereType<ServiceMovieModel>()
@@ -101,6 +102,7 @@ class SettingsService {
                           'title': s.title,
                           'imageUrl': s.imageUrl,
                           'category': s.category,
+                          'isSeries': s.isSeries,
                         })
                     .toList(),
               })
@@ -154,6 +156,7 @@ class SettingsService {
                     title: s['title']?.toString() ?? '',
                     imageUrl: s['imageUrl']?.toString() ?? '',
                     category: s['category']?.toString(),
+                    isSeries: s['isSeries'] as bool?,
                   );
                 })
                 .whereType<ServiceMovieModel>()
@@ -196,6 +199,7 @@ class SettingsService {
                         'title': s.title,
                         'imageUrl': s.imageUrl,
                         'category': s.category,
+                        'isSeries': s.isSeries,
                       })
                   .toList(),
             })

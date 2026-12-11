@@ -149,13 +149,11 @@ class MovieDetailsBloc extends Bloc<MovieDetailsEvent, MovieDetailsState> {
           : event.movie.services;
       final ekinoMovieEntries = effectiveServices
           .where((s) =>
-              s.service == SupportedService.ekino &&
-              !s.url.toLowerCase().contains('/serie/'))
+              s.service == SupportedService.ekino && !s.isSeriesEntry)
           .toList();
       final primaryEntries = effectiveServices
           .where((s) =>
-              s.service != SupportedService.ekino ||
-              s.url.toLowerCase().contains('/serie/'))
+              s.service != SupportedService.ekino || s.isSeriesEntry)
           .toList();
       _pendingEkinoEntries = ekinoMovieEntries;
 

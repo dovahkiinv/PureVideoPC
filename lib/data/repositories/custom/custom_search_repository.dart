@@ -99,6 +99,7 @@ class CustomSearchRepository implements SearchRepository {
                   : (src.category.isNotEmpty
                       ? src.category
                       : 'Popularne filmy'),
+              isSeries: href.contains('/serie/'),
             ));
             if (out.length >= 20) break;
           }
@@ -147,6 +148,7 @@ class CustomSearchRepository implements SearchRepository {
             title: media.title,
             imageUrl: media.posterUrl,
             category: '$cat|Źródła dodatkowe',
+            isSeries: media.isSeries,
           ));
         }
       }
