@@ -1,0 +1,71 @@
+name: Build PureVideo APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ master, main ]
+    paths-ignore:
+      - 'README.md'
+
+jobs:
+  build:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Generate Keystore
+        run: |
+          if [ ! -f android/app/keystore.jks ]; then keytool -genkey -v -keystore android/app/keystore.jks -alias purevideo -storepass purevideopass -keypass purevideopass -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PureVideo,O=App,C=PL"; fi
+          echo "storePassword=purevideopass" > android/key.properties
+          echo "keyPassword=purevideopass" >> android/key.properties
+          echo "keyAlias=purevideo" >> android/key.properties
+          echo "storeFile=keystore.jks" >> android/key.properties
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.32.6
+
+      - name: Get Dependencies
+        run: flutter pub get
+
+      - name: Analyze (errors only)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | grep -E "error â€˘" || echo "no analyzer errors"
+
+      - name: Prepare serious_python site-packages
+        run: |
+          SP=/tmp/serious_python_site_packages
+          rm -rf $SP /tmp/wheels
+          mkdir -p /tmp/wheels
+          pip download --no-deps --only-binary=:all: -d /tmp/wheels six urllib3 idna certifi chardet requests
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p $SP/$abi/opt
+            for w in /tmp/wheels/*.whl; do unzip -q -o $w -d $SP/$abi; done
+          done
+          ls $SP
+
+      - name: Build APK
+        env:
+          SERIOUS_PYTHON_SITE_PACKAGES: /tmp/serious_python_site_packages
+        run: |
+          set +e
+          flutter build apk --release --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }} 2>&1 | tee build_log.txt
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "::error::BUILD_ERROR_LOG: $(grep -E 'Error:|FAILURE:|What went wrong:|Exception' -A 5 build_log.txt | tr '\n' ' ')"
+            exit $EXIT_CODE
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureVideo-Fixed-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
