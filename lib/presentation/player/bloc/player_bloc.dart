@@ -523,12 +523,20 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         // "links exist but neither Dart nor the Python resolver could
         // resolve them" – the next screenshot of this message tells
         // us exactly which branch failed.
-        final linkCount = movieDetails.videoUrls?.length ?? 0;
+        final videoLinks = movieDetails.videoUrls ?? const <HostLink>[];
+        final linkCount = videoLinks.length;
+        final linkHosts = videoLinks
+            .map((link) => Uri.tryParse(link.url)?.host)
+            .whereType<String>()
+            .where((host) => host.isNotEmpty)
+            .toSet()
+            .join(', ');
+        final hostsLabel = linkHosts.isEmpty ? '' : ' ($linkHosts)';
         emit(state.copyWith(
           isLoading: false,
           errorMessage: linkCount == 0
               ? 'Brak linków na stronie – tytuł bez źródeł'
-              : 'Znaleziono $linkCount linków, lecz nie udało się ich rozwiązać',
+              : 'Znaleziono $linkCount linków$hostsLabel, lecz nie udało się ich rozwiązać',
         ));
       }
     } catch (e) {
