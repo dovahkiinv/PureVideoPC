@@ -16,7 +16,9 @@ import 'package:purevideo/di/injection_container.dart';
 class ResolveUrlService {
   final Dio _dio;
   late final Dio _extDio;
-  final String serverUrl = 'http://localhost:8080';
+  // Use 127.0.0.1 (IPv4 loopback) instead of "localhost": on Windows,
+  // localhost can resolve to ::1 first, while the resolver binds IPv4 only.
+  final String serverUrl = 'http://127.0.0.1:8080';
 
   // --- Pure-Dart AES-256-CTR (for AES-256-GCM payload decryption in Byse/mfw09) ---
   static const List<int> _aesSbox = [
@@ -2002,7 +2004,9 @@ class ResolveUrlService {
   }
 
   Future<bool> _waitForServer() async {
-    for (var i = 0; i < 8; i++) {
+    // First run must extract app.zip (~15 MB) and initialize the embedded
+    // Python before the resolver starts listening – allow ~2.4 s total.
+    for (var i = 0; i < 12; i++) {
       try {
         final r = await _dio.get(
           '$serverUrl/health',
