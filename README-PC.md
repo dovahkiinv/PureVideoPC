@@ -1,0 +1,92 @@
+# PureVideo na PC (Windows / Linux)
+
+Port PureVideo v1.0.113 (fork xxXigmatXxx) na komputer. Oryginalna aplikacja
+istniała tylko jako APK na Androida/TV — tutaj masz źródło z dodanymi
+platformami `windows/` i `linux/` oraz poprawkami kompatybilności z desktopem.
+
+## Jak uzyskać gotowy program (.exe)
+
+### Opcja A — GitHub Actions (nic nie instalujesz, ~10 min)
+
+1. Załóż darmowe konto na [github.com](https://github.com) i utwórz nowe,
+   puste repo (np. `purevideo-pc`) — **bez** README.
+2. Wgraj pliki projektu:
+   - **Prosto z GitHuba:** rozpakuj zip → usuń folder `.git` → w repo na
+     GitHubie kliknij *Add file → Upload files* → przeciągnij cały rozpakowany
+     projekt → *Commit changes*. (GitHub pozwala wgrać limitowaną liczbę
+     plików naraz — jeśli odmówi, użyj wariantu poniżej.)
+   - **Przez git (pełna historia):** rozpakuj zip, w folderze projektu:
+     ```
+     git remote set-url origin https://github.com/TwojaNazwa/purevideo-pc.git
+     git push -u origin master
+     ```
+   - **Przez GitHub Desktop (najłatwiejsze dla początkujących):** zainstaluj
+     GitHub Desktop → *File → Add local repository* → wskaż rozpakowany
+     folder (bez usuwania `.git`) → *Publish repository*.
+3. Po pushu odpali się sam workflow **Build PureVideo Desktop** (albo wejdź
+   w zakładkę *Actions* i kliknij *Run workflow*).
+4. Po ~10 minutach w *Artifacts* pobierz **PureVideo-Windows** (zip) —
+   rozpakuj i uruchom `PureVideo.exe`. Dostępne jest też **PureVideo-Linux**.
+
+Artefakty GitHuba są bezpłatne dla repo publicznych.
+
+### Opcja B — budujesz lokalnie na Windows
+
+Wymagania: [Flutter SDK](https://docs.flutter.dev/get-started/install/windows)
+oraz Visual Studio 2022 z komponentem **„Desktop development with C++"**
+(oraz Windows SDK).
+
+```
+flutter pub get
+flutter build windows --release
+```
+
+Gotowy program: `build\windows\x64\runner\Release\PureVideo.exe`
+(cały folder `Release` jest samodzielny — skopiuj go razem).
+
+### Linux
+
+```
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev
+flutter pub get
+flutter build linux --release
+```
+
+Program: `build/linux/x64/release/bundle/` (uruchamiaj `purevideo`).
+
+## Co działa na PC
+
+- Wszystkie repozytoria: Filman, Ekino, ObejrzyjTo, Bajeczki + własne źródła
+- Odtwarzanie wideo (media_kit / libmpv), biblioteka, historia oglądania
+- Logowanie na Filmanie przez wbudowaną przeglądarkę (WebView2 —
+  jest wbudowany w Windows 10/11)
+- wbudowany resolver Pythona (serwer `localhost:8080`) — startuje przy
+  pierwszym uruchomieniu razem z aplikacją; **zezwól w zaporysie sieciowej**,
+  gdy Windows zapyta o dostęp `PureVideo.exe`
+
+## Czego nie ma na PC (aplikacja się nie wywala — po prostu wyłączone)
+
+- **Chromecast** — przycisk Cast jest nieczynny (ikona wyszarzona)
+- **Picture-in-Picture** — brak na desktopie
+- **Powiadomienia systemowe** odtwarzacza (audio_service tylko na Androidzie)
+- **Aktualizacje OTA** — oryginalnie instalowały APK; na PC zablokowane,
+  aktualizuj przez ponowny build
+- **Firebase / Crashlytics / analityka** — wyłączone (brak na Windows)
+
+## Lista poprawek portowych (vs. oryginał)
+
+1. `.gitignore`: usunięta blokada `/windows` („only for testing purposes") —
+   bez niej CI nie miałoby czego budować
+2. `media_service.dart`: `late final` audio handler → bezpieczny fallback
+   na desktopie (wcześniej `LateInitializationError` przy otwarciu każdego
+   filmu)
+3. `CastContext.showCastChooserDialog()`: błąd braku wtyczki Cast pochwycony
+4. `pip dispose` (Picture-in-Picture): błędy asynchroniczne pochwycone
+5. `app_update_service`: instalacja APK i sprawdzanie aktualizacji
+   zablokowane poza Androidem
+6. `player_screen`: jasność ekranu — błąd na Linuksie pochwycony
+7. Nazwy: `PureVideo.exe`, tytuł okna „PureVideo" (było „purevideo")
+8. Dodany workflow `.github/workflows/build-windows.yml`
+9. Usunięty domyślny `test/widget_test.dart` (niekompatybilny z projektem)
+
+Źródło nadal licencjonowane na warunkach oryginalnego repozytorium.
