@@ -14,6 +14,7 @@ import 'package:purevideo/core/services/cast_proxy_service.dart';
 import 'package:purevideo/core/services/media_service.dart';
 import 'package:purevideo/core/services/watched_service.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
+import 'package:purevideo/data/models/link_model.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/data/repositories/movie_repository.dart';
 import 'package:purevideo/data/repositories/video_source_repository.dart';
