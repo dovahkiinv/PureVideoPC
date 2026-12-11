@@ -10,7 +10,10 @@ on:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    # Flutter 3.32.6 selects a Visual Studio 2019 CMake generator on windows-latest,
+    # which fails because that image does not provide a matching VS 2019 instance.
+    # Pin the runner to the VS 2022 image supported by this Flutter SDK.
+    runs-on: windows-2022
     steps:
       - name: Checkout
         uses: actions/checkout@v4
