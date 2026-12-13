@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:hive_flutter/adapters.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
+import 'package:purevideo/data/models/watch_profile.dart';
 
 class SettingsService {
   static const String _isDeveloperModeKey = 'isDeveloperMode';
@@ -11,6 +12,9 @@ class SettingsService {
   static const String _isDarkModeKey = 'isDarkMode';
   static const String _isSystemBrightnessKey = 'isSystemBrightness';
   static const String _myListKey = 'myListJson';
+  static const String _activeWatchProfileKey = 'activeWatchProfileId';
+  static const String _watchProfileNamesKey = 'watchProfileNamesJson';
+  static const int watchProfileCount = 4;
   static const String _cachedHomeMoviesKey = 'cachedHomeMoviesJson_v12';
   static const String _extraSourcesEnabledKey = 'extraSourcesEnabled';
   static const String _remoteSourcesKey = 'remoteExtraSourcesJson';
@@ -136,9 +140,76 @@ class SettingsService {
     }
   }
 
-  List<MovieModel> getMyList() {
+  String get activeWatchProfileId {
     try {
-      final raw = box.get(_myListKey) as String?;
+      final id = box.get(_activeWatchProfileKey)?.toString();
+      return _isWatchProfileId(id) ? id! : '1';
+    } catch (_) {
+      return '1';
+    }
+  }
+
+  WatchProfile get activeWatchProfile {
+    return getWatchProfiles().firstWhere(
+      (profile) => profile.id == activeWatchProfileId,
+    );
+  }
+
+  List<WatchProfile> getWatchProfiles() {
+    final names = _readWatchProfileNames();
+    return List.generate(watchProfileCount, (index) {
+      final id = '${index + 1}';
+      final savedName = names[id]?.trim();
+      return WatchProfile(
+        id: id,
+        name: savedName == null || savedName.isEmpty ? 'Konto $id' : savedName,
+        watchlist: getMyList(profileId: id),
+        updatedAtMillis: _readProfileUpdatedAt(id),
+      );
+    }, growable: false);
+  }
+
+  Future<void> setActiveWatchProfile(String profileId) async {
+    if (!_isWatchProfileId(profileId)) return;
+    await box.put(_activeWatchProfileKey, profileId);
+  }
+
+  void setWatchProfileName(String profileId, String name) {
+    if (!_isWatchProfileId(profileId)) return;
+    final normalizedName = name.trim();
+    if (normalizedName.isEmpty) return;
+
+    final names = _readWatchProfileNames();
+    names[profileId] = normalizedName;
+    box.put(_watchProfileNamesKey, jsonEncode(names));
+    box.put(_watchProfileUpdatedAtKey(profileId),
+        _nextProfileUpdatedAt(profileId));
+  }
+
+  /// Replaces one profile's local snapshot. This remains a Hive write so the
+  /// selected profile and its list are available instantly while offline.
+  Future<void> setWatchProfileData(WatchProfile profile) async {
+    if (!_isWatchProfileId(profile.id)) return;
+    final normalizedName = profile.name.trim();
+    if (normalizedName.isNotEmpty) {
+      final names = _readWatchProfileNames();
+      names[profile.id] = normalizedName;
+      await box.put(_watchProfileNamesKey, jsonEncode(names));
+    }
+    await box.put(
+      _watchListKeyForProfile(profile.id),
+      _encodeMyList(profile.watchlist),
+    );
+    await box.put(
+      _watchProfileUpdatedAtKey(profile.id),
+      profile.updatedAtMillis,
+    );
+  }
+
+  List<MovieModel> getMyList({String? profileId}) {
+    try {
+      final resolvedProfileId = _resolveWatchProfileId(profileId);
+      final raw = box.get(_watchListKeyForProfile(resolvedProfileId)) as String?;
       if (raw == null || raw.isEmpty) return [];
       final list = jsonDecode(raw) as List;
       return list
@@ -146,7 +217,6 @@ class SettingsService {
             final services = ((item['services'] as List?) ?? [])
                 .map((s) {
                   final sName = s['service']?.toString() ?? '';
-                  
                   return ServiceMovieModel(
                     service: SupportedService.values.firstWhere(
                       (e) => e.name == sName,
@@ -179,7 +249,8 @@ class SettingsService {
   }
 
   void toggleMyList(MovieModel movie) {
-    final current = getMyList();
+    final profileId = activeWatchProfileId;
+    final current = getMyList(profileId: profileId);
     final urls = movie.services.map((s) => s.url).toSet();
     final idx = current.indexWhere(
       (m) =>
@@ -190,22 +261,66 @@ class SettingsService {
     } else {
       current.insert(0, movie);
     }
-    final encoded = jsonEncode(current
-        .map((m) => {
-              'services': m.services
-                  .map((s) => {
-                        'service': s.service.name,
-                        'url': s.url,
-                        'title': s.title,
-                        'imageUrl': s.imageUrl,
-                        'category': s.category,
-                        'isSeries': s.isSeries,
-                      })
-                  .toList(),
-            })
-        .toList());
-    box.put(_myListKey, encoded);
+    box.put(_watchListKeyForProfile(profileId), _encodeMyList(current));
+    box.put(_watchProfileUpdatedAtKey(profileId),
+        _nextProfileUpdatedAt(profileId));
   }
+
+  int _nextProfileUpdatedAt(String profileId) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final previous = _readProfileUpdatedAt(profileId);
+    return now > previous ? now : previous + 1;
+  }
+
+  String _resolveWatchProfileId(String? profileId) {
+    if (profileId == null) return activeWatchProfileId;
+    return _isWatchProfileId(profileId) ? profileId : '1';
+  }
+
+  bool _isWatchProfileId(String? id) =>
+      id == '1' || id == '2' || id == '3' || id == '4';
+
+  String _watchListKeyForProfile(String profileId) =>
+      profileId == '1' ? _myListKey : '${_myListKey}_profile_$profileId';
+
+  String _watchProfileUpdatedAtKey(String profileId) =>
+      'watchProfileUpdatedAt_$profileId';
+
+  int _readProfileUpdatedAt(String profileId) {
+    final value = box.get(_watchProfileUpdatedAtKey(profileId));
+    if (value is int) return value;
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  Map<String, String> _readWatchProfileNames() {
+    try {
+      final raw = box.get(_watchProfileNamesKey) as String?;
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return decoded.map((key, value) => MapEntry(
+            key.toString(),
+            value.toString(),
+          ));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  String _encodeMyList(List<MovieModel> movies) => jsonEncode(movies
+      .map((movie) => {
+            'services': movie.services
+                .map((service) => {
+                      'service': service.service.name,
+                      'url': service.url,
+                      'title': service.title,
+                      'imageUrl': service.imageUrl,
+                      'category': service.category,
+                      'isSeries': service.isSeries,
+                    })
+                .toList(),
+          })
+      .toList());
 
 
   bool get extraSourcesEnabled =>

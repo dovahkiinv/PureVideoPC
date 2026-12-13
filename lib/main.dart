@@ -15,6 +15,7 @@ import 'package:purevideo/core/services/extra_sources_service.dart';
 import 'package:purevideo/core/services/app_update_service.dart';
 import 'package:purevideo/core/services/settings_service.dart';
 import 'package:purevideo/core/services/watched_service.dart';
+import 'package:purevideo/core/services/watchlist_sync_service.dart';
 import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/di/adapters_container.dart';
 import 'package:purevideo/di/injection_container.dart';
@@ -26,33 +27,40 @@ import 'firebase_options.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    FirebaseAnalytics.instance;
-    FlutterError.onError = (errorDetails) {
-      try {
-        FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
-      } catch (_) {}
-    };
-    PlatformDispatcher.instance.onError = (error, stack) {
-      try {
-        FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
-      } catch (_) {}
-      return true;
-    };
-  } catch (e) {
-    debugPrint('Firebase init skipped: $e');
-  }
-
-  try {
-    await FastCachedImageConfig.init(
-      clearCacheAfter: const Duration(days: 7),
-    );
-  } catch (e) {
-    debugPrint('FastCachedImageConfig init error: $e');
-  }
+  final firebaseInitialization = () async {
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      FirebaseAnalytics.instance;
+      FlutterError.onError = (errorDetails) {
+        try {
+          FirebaseCrashlytics.instance.recordFlutterFatalError(errorDetails);
+        } catch (_) {}
+      };
+      PlatformDispatcher.instance.onError = (error, stack) {
+        try {
+          FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+        } catch (_) {}
+        return true;
+      };
+    } catch (e) {
+      debugPrint('Firebase init skipped: $e');
+    }
+  }();
+  final posterCacheInitialization = () async {
+    try {
+      await FastCachedImageConfig.init(
+        clearCacheAfter: const Duration(days: 7),
+      );
+    } catch (e) {
+      debugPrint('FastCachedImageConfig init error: $e');
+    }
+  }();
+  await Future.wait<void>([
+    firebaseInitialization,
+    posterCacheInitialization,
+  ]);
 
   try {
     MediaKit.ensureInitialized();
@@ -63,19 +71,25 @@ void main() async {
 
   setupHiveAdapters();
   setupInjection();
-  await getIt<SettingsService>().init();
+  final mediaServiceInitialization = () async {
+    try {
+      await getIt<MediaService>().init();
+    } catch (e) {
+      debugPrint('MediaService init skipped: $e');
+    }
+  }();
+  await Future.wait<void>([
+    getIt<SettingsService>().init(),
+    getIt<WatchedService>().init(),
+    mediaServiceInitialization,
+    DeviceUtils.init(),
+  ]);
+  await getIt<WatchlistSyncService>().init();
+
   if (getIt<SettingsService>().extraSourcesEnabled) {
     getIt<ExtraSourcesService>().syncRemoteSources();
   }
   getIt<AppUpdateService>().checkForUpdates();
-  await getIt<WatchedService>().init();
-  try {
-    await getIt<MediaService>().init();
-  } catch (e) {
-    debugPrint('MediaService init skipped: $e');
-  }
-
-  await DeviceUtils.init();
   if (DeviceUtils.isTv) {
     PaintingBinding.instance.imageCache.maximumSize = 160;
     PaintingBinding.instance.imageCache.maximumSizeBytes = 56 * 1024 * 1024;

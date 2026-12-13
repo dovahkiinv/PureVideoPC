@@ -163,12 +163,17 @@ class _SearchScreenContentState extends State<SearchScreenContent> {
   }
 
   void _onSearchChanged(String query) {
-    setState(() {});
     _debounce?.cancel();
     if (query.trim().isEmpty) {
       context.read<SearchBloc>().add(const SearchCleared());
       return;
     }
+
+    // On TV the remote's virtual keyboard sends one key at a time. Searching
+    // after every short pause starts many provider requests while typing.
+    // Let the user submit once the full title has been entered instead.
+    if (DeviceUtils.isWideLayout(context)) return;
+
     _debounce = Timer(const Duration(milliseconds: 500), () {
       if (mounted && query.trim().length >= 2) {
         context.read<SearchBloc>().add(SearchRequested(query.trim()));
@@ -222,16 +227,19 @@ class _SearchScreenContentState extends State<SearchScreenContent> {
                     border: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14, vertical: 14),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear,
-                                color: Colors.white70),
-                            onPressed: () {
-                              _searchController.clear();
-                              _onSearchChanged('');
-                            },
-                          )
-                        : null,
+                    suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _searchController,
+                      builder: (context, value, _) => value.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear,
+                                  color: Colors.white70),
+                              onPressed: () {
+                                _searchController.clear();
+                                _onSearchChanged('');
+                              },
+                            )
+                          : null,
+                    ),
                   ),
                 ),
               ),

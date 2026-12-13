@@ -227,7 +227,7 @@ class _PlayerViewState extends State<PlayerView> {
                             : const Color(0xFF1F1F1F),
                         borderRadius: BorderRadius.circular(12),
                         child: InkWell(
-                          autofocus: idx == 0 && DeviceUtils.isTv,
+                          autofocus: idx == 0 && DeviceUtils.isWideLayout(ctx),
                           focusColor: Colors.white24,
                           borderRadius: BorderRadius.circular(12),
                           onTap: () {
@@ -613,7 +613,7 @@ class _PlayerViewState extends State<PlayerView> {
       listenWhen: (prev, curr) =>
           prev.isOverlayVisible != curr.isOverlayVisible,
       listener: (context, overlayState) {
-        if (!DeviceUtils.isTv) return;
+        if (!DeviceUtils.isWideLayout(context)) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           if (overlayState.isOverlayVisible) {
@@ -823,9 +823,9 @@ class _PlayerViewState extends State<PlayerView> {
                       children: [
                         _buildTopBar(context, state, bloc),
                         _buildCenterControls(state, bloc),
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           _buildBrightnessControl(context, bloc),
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           _buildVolumeControl(context, bloc),
                         _buildBottomBar(context, state, bloc),
                       ],

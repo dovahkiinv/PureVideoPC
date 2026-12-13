@@ -10,6 +10,7 @@ import 'package:purevideo/data/models/watched_model.dart';
 import 'package:purevideo/di/injection_container.dart';
 import 'package:purevideo/presentation/global/widgets/poster_image.dart';
 import 'package:purevideo/presentation/global/widgets/purevideo_logo.dart';
+import 'package:purevideo/presentation/global/widgets/profile_switcher.dart';
 import 'package:purevideo/presentation/global/widgets/tv_focusable.dart';
 import 'package:purevideo/presentation/movies/widgets/tv_expandable_movie_row.dart';
 import 'package:purevideo/presentation/settings/widgets/settings_listenable.dart';
@@ -54,12 +55,7 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
                   icon: const Icon(Icons.search, color: Colors.white),
                   onPressed: () => context.go('/search'),
                 ),
-                IconButton(
-                  focusColor: Colors.white24,
-                  icon: const Icon(Icons.manage_accounts_outlined,
-                      color: Colors.white),
-                  onPressed: () => context.pushNamed('accounts'),
-                ),
+                const ProfileSwitcher(compact: true),
               ],
             ),
       body: SettingsListenable(

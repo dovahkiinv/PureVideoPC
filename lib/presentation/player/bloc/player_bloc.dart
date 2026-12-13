@@ -359,6 +359,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           isBuffering: false,
           isPlaying: true,
         ));
+        _resetHideControlsTimer();
       } catch (e) {
         debugPrint('Error resuming local player after cast disconnect: $e');
       }
@@ -617,6 +618,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           selectedSource: event.source,
           displayState: '',
         ));
+        _resetHideControlsTimer();
         return;
       }
 
@@ -656,6 +658,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         selectedSource: event.source,
         displayState: '',
       ));
+      _resetHideControlsTimer();
     } catch (e) {
       emit(state.copyWith(
         isBuffering: false,
@@ -869,6 +872,18 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     Emitter<PlayerState> emit,
   ) async {
     emit(state.copyWith(isPlaying: event.isPlaying));
+    if (event.isPlaying) {
+      _resetHideControlsTimer();
+    } else {
+      _hideControlsTimer?.cancel();
+      _debounceHideControlsTimer?.cancel();
+      if (!state.isOverlayVisible) {
+        emit(state.copyWith(
+          isOverlayVisible: true,
+          position: _latestPosition,
+        ));
+      }
+    }
     _updateNotification();
   }
 
@@ -1054,6 +1069,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         isPlaying: true,
         displayState: '',
       ));
+      _resetHideControlsTimer();
     } catch (e) {
       debugPrint('Error loading media on Cast: $e');
       emit(state.copyWith(

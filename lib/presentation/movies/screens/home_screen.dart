@@ -803,7 +803,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     focusNode: index == 0
                                         ? _tvNav.homeGridFirstNode
                                         : null,
-                                    autofocus: DeviceUtils.isTv && index == 0,
+                                    autofocus: DeviceUtils.isWideLayout(context) &&
+                                        index == 0,
                                   ),
                                 ),
                               ),
@@ -1040,7 +1041,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           CastButton(
                             castFramework: getIt<FlutterCastFramework>(),
                             activeColor: _kNetflixRed,
@@ -1504,7 +1505,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       children: [
                                         TvFocusable(
                                           focusNode: _tvNav.homeHeroPlayNode,
-                                          autofocus: DeviceUtils.isTv,
+                                          autofocus: DeviceUtils.isWideLayout(context),
                                           borderRadius:
                                               BorderRadius.circular(999),
                                           focusScale: 1.04,

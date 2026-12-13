@@ -584,7 +584,8 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                               color: const Color(0xFF1F1F1F),
                               borderRadius: BorderRadius.circular(12),
                               child: InkWell(
-                                autofocus: idx == 0 && DeviceUtils.isTv,
+                                autofocus: idx == 0 &&
+                                    DeviceUtils.isWideLayout(ctx),
                                 focusColor: Colors.white.withAlpha(36),
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () {
@@ -962,7 +963,8 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                                               child: _buildPlayButton(
                                                 context,
                                                 state,
-                                                autofocus: DeviceUtils.isTv,
+                                                autofocus:
+                                                    DeviceUtils.isWideLayout(context),
                                               ),
                                             ),
                                             if (!movie.isSeries &&

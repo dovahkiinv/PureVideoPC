@@ -227,14 +227,14 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         ),
         if (_needsUnknownSourcesPerm)
           FilledButton.icon(
-            autofocus: DeviceUtils.isTv,
+            autofocus: DeviceUtils.isWideLayout(context),
             onPressed: _retryInstallAfterPermission,
             icon: const Icon(Icons.install_mobile),
             label: const Text('Zainstaluj ponownie'),
           )
         else
           FilledButton.icon(
-            autofocus: DeviceUtils.isTv,
+            autofocus: DeviceUtils.isWideLayout(context),
             onPressed: _downloading ? null : _startDownloadAndInstall,
             icon: const Icon(Icons.download),
             label: Text(_downloading ? 'Pobieranie...' : 'Pobierz i aktualizuj'),

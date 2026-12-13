@@ -17,6 +17,7 @@ import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/presentation/settings/screens/theme_screen.dart';
 import 'package:purevideo/presentation/settings/screens/extra_sources_screen.dart';
+import 'package:purevideo/presentation/settings/screens/watchlist_sync_screen.dart';
 
 final GoRouter router = GoRouter(
   initialLocation: '/',
@@ -55,6 +56,13 @@ final GoRouter router = GoRouter(
       name: 'extra_sources',
       pageBuilder: (context, state) {
         return const NoTransitionPage(child: ExtraSourcesScreen());
+      },
+    ),
+    GoRoute(
+      path: '/settings/list-sync',
+      name: 'watchlist_sync',
+      pageBuilder: (context, state) {
+        return const NoTransitionPage(child: WatchlistSyncScreen());
       },
     ),
     GoRoute(
