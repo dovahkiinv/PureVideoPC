@@ -181,7 +181,6 @@ class AppUpdateService {
   bool _hasCheckedOnce = false;
 
   Future<Map<String, AppUpdateInfo>> fetchPublishedUpdates() async {
-    final result = <String, AppUpdateInfo>{};
     try {
       final resp = await _dio.get<String>(
         '$rawUpdatesUrl?t=${DateTime.now().millisecondsSinceEpoch}',
@@ -193,24 +192,49 @@ class AppUpdateService {
       if (resp.statusCode == 200 &&
           resp.data != null &&
           resp.data!.trim().isNotEmpty) {
-        final decoded = jsonDecode(resp.data!);
-        if (decoded is Map) {
-          for (final k in const ['release', 'dev']) {
-            final item = decoded[k];
-            if (item is Map) {
-              final info = AppUpdateInfo.fromMap(
-                Map<String, dynamic>.from(item),
-              );
-              if (info.downloadUrl.startsWith('http') &&
-                  info.version.isNotEmpty) {
-                result[k] = info;
-              }
-            }
-          }
-        }
+        return parsePublishedUpdates(resp.data!);
       }
     } catch (e) {
       debugPrint('Error fetching updates manifest: $e');
+    }
+    return <String, AppUpdateInfo>{};
+  }
+
+  @visibleForTesting
+  static Map<String, AppUpdateInfo> parsePublishedUpdates(String manifestJson) {
+    final result = <String, AppUpdateInfo>{};
+    try {
+      final decoded = jsonDecode(manifestJson);
+      if (decoded is! Map) return result;
+
+      void addUpdate(dynamic item, String key) {
+        if (item is! Map) return;
+        final info = AppUpdateInfo.fromMap(
+          Map<String, dynamic>.from(item),
+        );
+        if (!info.downloadUrl.startsWith('https://') ||
+            info.version.isEmpty) {
+          return;
+        }
+        if (key.startsWith('windows_') &&
+            !(info.isZip || info.downloadUrl.toLowerCase().endsWith('.zip'))) {
+          return;
+        }
+        result[key] = info;
+      }
+
+      for (final channel in const ['release', 'dev']) {
+        addUpdate(decoded[channel], channel);
+      }
+
+      final windows = decoded['windows'];
+      if (windows is Map) {
+        for (final channel in const ['release', 'dev']) {
+          addUpdate(windows[channel], 'windows_$channel');
+        }
+      }
+    } catch (e) {
+      debugPrint('Error parsing updates manifest: $e');
     }
     return result;
   }
@@ -251,8 +275,7 @@ class AppUpdateService {
   }
 
   Future<AppUpdateInfo?> checkForUpdates({bool force = false}) async {
-    // Aktualizacje OTA to APK — na PC (Windows/Linux) pomijamy.
-    if (!Platform.isAndroid) return null;
+    if (!Platform.isAndroid && !Platform.isWindows) return null;
     if (_hasCheckedOnce && !force) return availableUpdate.value;
     _hasCheckedOnce = true;
 
@@ -264,10 +287,11 @@ class AppUpdateService {
       final isAdmin =
           await getIt<ExtraSourcesService>().hasVerifiedOwnerCredentials();
       final updates = await fetchPublishedUpdates();
+      final platformPrefix = Platform.isWindows ? 'windows_' : '';
 
       AppUpdateInfo? chosen;
-      final rel = updates['release'];
-      final dev = isAdmin ? updates['dev'] : null;
+      final rel = updates['${platformPrefix}release'];
+      final dev = isAdmin ? updates['${platformPrefix}dev'] : null;
 
       bool relNewer =
           rel != null && _isNewerThanInstalled(rel, installedVersion, installedBuild);
@@ -311,9 +335,9 @@ class AppUpdateService {
     } catch (_) {}
   }
 
-  /// Downloads the APK (or ZIP containing APK) and triggers the Android system
-  /// package installer UI ("Aktualizuj"). Returns `'STARTED'`, `'NEED_PERMISSION'`,
-  /// or throws on error.
+  /// Downloads and applies an Android APK or a Windows portable ZIP update.
+  /// Android returns `'NEED_PERMISSION'` when package-install permission is
+  /// missing; Windows starts a detached helper and restarts the app.
   Future<(String status, String filePath)> downloadAndInstallUpdate(
     AppUpdateInfo update, {
     required void Function(double progress, String statusText) onProgress,
@@ -348,20 +372,144 @@ class AppUpdateService {
       },
     );
 
-    onProgress(1.0, 'Uruchamianie instalatora Android...');
+    onProgress(
+      1.0,
+      Platform.isWindows
+          ? 'Przygotowywanie aktualizacji Windows...'
+          : 'Uruchamianie instalatora Android...',
+    );
     final result = await installDownloadedFile(targetPath);
     return (result, targetPath);
   }
 
   Future<String> installDownloadedFile(String filePath) async {
-    // APK installer nie istnieje poza Androidem — na PC zwracamy błąd.
-    if (!Platform.isAndroid) return 'UNSUPPORTED_PLATFORM';
-    final res = await _channel.invokeMethod<String>(
-      'installApk',
-      {'filePath': filePath},
-    );
-    return res ?? 'STARTED';
+    if (Platform.isAndroid) {
+      final res = await _channel.invokeMethod<String>(
+        'installApk',
+        {'filePath': filePath},
+      );
+      return res ?? 'STARTED';
+    }
+    if (Platform.isWindows) {
+      return _installWindowsUpdate(filePath);
+    }
+    return 'UNSUPPORTED_PLATFORM';
   }
+
+  Future<String> _installWindowsUpdate(String zipPath) async {
+    if (!zipPath.toLowerCase().endsWith('.zip')) {
+      throw Exception('Aktualizacja Windows musi być paczką ZIP.');
+    }
+
+    final executable = File(Platform.resolvedExecutable);
+    if (!await executable.exists()) {
+      throw Exception('Nie można odnaleźć uruchomionego pliku PureVideo.exe.');
+    }
+    final installDirectory = executable.parent;
+    final probe = File(
+      '${installDirectory.path}${Platform.pathSeparator}.purevideo_update_$pid.tmp',
+    );
+    try {
+      await probe.writeAsString('write test');
+      await probe.delete();
+    } on FileSystemException {
+      try {
+        if (await probe.exists()) await probe.delete();
+      } catch (_) {}
+      throw Exception(
+        'Folder PureVideo nie pozwala na zapis. Przenieś aplikację do folderu użytkownika, np. Pobrane lub Dokumenty, i spróbuj ponownie.',
+      );
+    }
+
+    final tempDirectory = await getTemporaryDirectory();
+    final configPath =
+        '${tempDirectory.path}${Platform.pathSeparator}purevideo_update_$pid.json';
+    final scriptPath =
+        '${tempDirectory.path}${Platform.pathSeparator}purevideo_update_$pid.ps1';
+    await File(configPath).writeAsString(jsonEncode({
+      'archivePath': File(zipPath).absolute.path,
+      'installDirectory': installDirectory.absolute.path,
+      'executablePath': executable.absolute.path,
+      'processId': pid,
+    }));
+    await File(scriptPath).writeAsString(_windowsUpdateScript);
+
+    await Process.start(
+      'powershell.exe',
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        scriptPath,
+        '-ConfigPath',
+        configPath,
+      ],
+      mode: ProcessStartMode.detached,
+    );
+
+    // The detached helper waits for this process to exit, applies the files,
+    // and relaunches PureVideo from its portable folder.
+    Timer(const Duration(milliseconds: 500), () => exit(0));
+    return 'STARTED';
+  }
+
+  static const String _windowsUpdateScript = r'''
+param([Parameter(Mandatory=$true)][string]$ConfigPath)
+$ErrorActionPreference = 'Stop'
+$logPath = Join-Path $env:TEMP 'PureVideoUpdater.log'
+$config = $null
+$stagePath = $null
+$appClosed = $false
+try {
+  $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+  $deadline = (Get-Date).AddSeconds(90)
+  while (Get-Process -Id ([int]$config.processId) -ErrorAction SilentlyContinue) {
+    if ((Get-Date) -ge $deadline) {
+      throw 'Timed out waiting for PureVideo to close.'
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  $appClosed = $true
+  Start-Sleep -Milliseconds 800
+
+  $stagePath = Join-Path $env:TEMP ('PureVideoUpdate_' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $stagePath -Force | Out-Null
+  Expand-Archive -LiteralPath $config.archivePath -DestinationPath $stagePath -Force
+
+  $appExe = Get-ChildItem -LiteralPath $stagePath -Filter 'PureVideo.exe' -File -Recurse |
+    Select-Object -First 1
+  if ($null -eq $appExe) {
+    throw 'PureVideo.exe was not found in the Windows update ZIP.'
+  }
+
+  $payloadDirectory = $appExe.DirectoryName
+  Get-ChildItem -LiteralPath $payloadDirectory -Force | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $config.installDirectory -Recurse -Force
+  }
+  'Update installed successfully.' | Set-Content -LiteralPath $logPath
+} catch {
+  ($_ | Out-String) | Add-Content -LiteralPath $logPath
+} finally {
+  if ($null -ne $stagePath -and (Test-Path -LiteralPath $stagePath)) {
+    Remove-Item -LiteralPath $stagePath -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($appClosed -and $null -ne $config -and
+      (Test-Path -LiteralPath $config.executablePath)) {
+    Start-Process -FilePath $config.executablePath -WorkingDirectory $config.installDirectory
+  }
+  if (Test-Path -LiteralPath $ConfigPath) {
+    Remove-Item -LiteralPath $ConfigPath -Force -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath $PSCommandPath) {
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+  }
+}
+''';
 
   // --- Admin GitHub API helpers (uses verified owner PAT in Keystore) ---
 

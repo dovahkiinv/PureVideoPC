@@ -12,5 +12,6 @@
     "sourceLabel": "PureVideoPC 0.1 • PureVideo-Fixed-APK.apk",
     "downloadUrl": "https://github.com/dovahkiinv/PureVideoPC/releases/download/0.1/PureVideo-Fixed-APK.apk",
     "isZip": false
-  }
+  },
+  "windows": {}
 }

@@ -77,9 +77,46 @@ jobs:
           }
           Write-Host "Portable build verified: $($releaseFiles.Count) files, including PureVideo.exe."
 
-      - name: Upload artifact
+      - name: Package portable Windows update ZIP
+        shell: pwsh
+        run: |
+          $releaseDirectory = 'build/windows/x64/runner/Release'
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE 'PureVideo-Windows-Update.zip'
+          if (Test-Path -LiteralPath $zipPath) {
+            Remove-Item -LiteralPath $zipPath -Force
+          }
+          Compress-Archive `
+            -Path (Join-Path $releaseDirectory '*') `
+            -DestinationPath $zipPath `
+            -CompressionLevel Optimal `
+            -Force
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $hasExecutable = @(
+              $archive.Entries | Where-Object {
+                $_.FullName.Split('/')[-1] -eq 'PureVideo.exe'
+              }
+            ).Count -gt 0
+          } finally {
+            $archive.Dispose()
+          }
+          if (-not $hasExecutable) {
+            throw "The update ZIP does not contain PureVideo.exe: $zipPath"
+          }
+          Write-Host "Portable update ZIP verified: $zipPath"
+
+      - name: Upload portable folder artifact
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Windows
           path: build/windows/x64/runner/Release
+          if-no-files-found: error
+
+      - name: Upload portable update ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureVideo-Windows-Update-Package
+          path: PureVideo-Windows-Update.zip
           if-no-files-found: error
