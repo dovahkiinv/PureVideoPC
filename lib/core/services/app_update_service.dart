@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:purevideo/core/config/app_update_config.dart';
 import 'package:purevideo/core/services/extra_sources_service.dart';
 import 'package:purevideo/core/services/secure_storage_service.dart';
 import 'package:purevideo/di/injection_container.dart';
@@ -163,9 +164,8 @@ class GitHubReleaseItem {
 }
 
 class AppUpdateService {
-  static const String updatesManifestPath = 'app_updates.json';
-  static const String rawUpdatesUrl =
-      'https://raw.githubusercontent.com/${ExtraSourcesService.repoOwner}/${ExtraSourcesService.repoName}/${ExtraSourcesService.repoBranch}/$updatesManifestPath';
+  static const String updatesManifestPath = AppUpdateConfig.manifestPath;
+  static const String rawUpdatesUrl = AppUpdateConfig.manifestUrl;
 
   static const MethodChannel _channel = MethodChannel('purevideo/updater');
 
