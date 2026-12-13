@@ -238,7 +238,7 @@ class _SearchScreenContentState extends State<SearchScreenContent> {
                                 _onSearchChanged('');
                               },
                             )
-                          : null,
+                          : const SizedBox.shrink(),
                     ),
                   ),
                 ),
