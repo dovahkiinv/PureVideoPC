@@ -27,6 +27,123 @@ class WatchedMoviesScreen extends StatefulWidget {
 class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
   final WatchedService _watchedService = getIt<WatchedService>();
   final SettingsService _settingsService = getIt<SettingsService>();
+  final Map<String, MovieModel> _selectedMyListMovies = {};
+  String? _selectionProfileId;
+
+  bool get _isSelectingMyList => _selectedMyListMovies.isNotEmpty;
+
+  String _selectionKey(MovieModel movie) {
+    final urls = movie.services
+        .map((service) => service.url.trim().toLowerCase())
+        .where((url) => url.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    return urls.isNotEmpty
+        ? urls.join('|')
+        : movie.title.trim().toLowerCase();
+  }
+
+  void _toggleMyListSelection(MovieModel movie) {
+    final key = _selectionKey(movie);
+    setState(() {
+      if (_selectedMyListMovies.containsKey(key)) {
+        _selectedMyListMovies.remove(key);
+      } else {
+        _selectedMyListMovies[key] = movie;
+      }
+    });
+  }
+
+  void _selectAllMyList(List<MovieModel> movies) {
+    setState(() {
+      _selectedMyListMovies
+        ..clear()
+        ..addEntries(movies.map((movie) => MapEntry(_selectionKey(movie), movie)));
+    });
+  }
+
+  Future<void> _removeSelectedMyListMovies() async {
+    final selected = _selectedMyListMovies.values.toList(growable: false);
+    if (selected.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Usunąć zaznaczone pozycje?'),
+        content: Text(
+          'Pozycje zostaną usunięte z „Mojej listy” na tym i synchronizowanych urządzeniach.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Anuluj'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Icons.delete_outline),
+            label: Text('Usuń (${selected.length})'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _settingsService.removeMoviesFromMyList(selected);
+    if (!mounted) return;
+    setState(_selectedMyListMovies.clear);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Usunięto ${selected.length} pozycji z listy.')),
+    );
+  }
+
+  Widget _buildMyListToolbar(List<MovieModel> myList, {bool wide = false}) {
+    final selecting = _isSelectingMyList;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 28 : 16, 16, wide ? 28 : 16, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  selecting ? 'Zaznaczono ${_selectedMyListMovies.length}' : 'Moja lista',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (!selecting && !wide)
+                  const Text(
+                    'Przytrzymaj plakat, aby zaznaczyć kilka pozycji.',
+                    style: TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          if (selecting) ...[
+            IconButton(
+              tooltip: 'Zaznacz wszystkie',
+              onPressed: _selectedMyListMovies.length == myList.length
+                  ? null
+                  : () => _selectAllMyList(myList),
+              icon: const Icon(Icons.select_all, color: Colors.white),
+            ),
+            IconButton(
+              tooltip: 'Usuń zaznaczone',
+              onPressed: _removeSelectedMyListMovies,
+              icon: const Icon(Icons.delete_outline, color: _kNetflixRed),
+            ),
+            IconButton(
+              tooltip: 'Anuluj zaznaczanie',
+              onPressed: () => setState(_selectedMyListMovies.clear),
+              icon: const Icon(Icons.close, color: Colors.white70),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +177,16 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
             ),
       body: SettingsListenable(
         builder: (context, box, _) {
-          final myList = _settingsService.getMyList();
+          final profileId = _settingsService.activeWatchProfileId;
+          if (_selectionProfileId != profileId) {
+            _selectedMyListMovies.clear();
+            _selectionProfileId = profileId;
+          }
+          final myList = _settingsService.getMyList(profileId: profileId);
+          final currentKeys = myList.map(_selectionKey).toSet();
+          _selectedMyListMovies.removeWhere(
+            (key, _) => !currentKeys.contains(key),
+          );
           return StreamBuilder<List<WatchedMovieModel>>(
             stream: _watchedService.watchedStream,
             builder: (context, snapshot) {
@@ -131,6 +257,10 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
 
                 return CustomScrollView(
                   slivers: [
+                    if (myList.isNotEmpty && _isSelectingMyList)
+                      SliverToBoxAdapter(
+                        child: _buildMyListToolbar(myList, wide: true),
+                      ),
                     if (myList.isNotEmpty)
                       SliverToBoxAdapter(
                         child: TvExpandableMovieRow(
@@ -139,10 +269,24 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
                               TvNavController.instance.myListFirstNode,
                           autofocusFirst: true,
                           items: myList
-                              .map((m) => TvExpandableRowItem(movie: m))
+                              .map((movie) => TvExpandableRowItem(
+                                    movie: movie,
+                                    isSelected: _selectedMyListMovies
+                                        .containsKey(_selectionKey(movie)),
+                                  ))
                               .toList(),
+                          onItemTap: (item) {
+                            if (_isSelectingMyList) {
+                              _toggleMyListSelection(item.movie);
+                            } else {
+                              context.pushNamed(
+                                'movie_details_plain',
+                                extra: item.movie,
+                              );
+                            }
+                          },
                           onItemLongPress: (item) =>
-                              _settingsService.toggleMyList(item.movie),
+                              _toggleMyListSelection(item.movie),
                         ),
                       ),
                     if (watchedItems.isNotEmpty)
@@ -174,18 +318,8 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
               return CustomScrollView(
                 slivers: [
                   if (myList.isNotEmpty) ...[
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(16, 16, 16, 10),
-                        child: Text(
-                          'Moja lista',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
+                    SliverToBoxAdapter(
+                      child: _buildMyListToolbar(myList),
                     ),
                     SliverToBoxAdapter(
                       child: SizedBox(
@@ -198,21 +332,56 @@ class _WatchedMoviesScreenState extends State<WatchedMoviesScreen> {
                               const SizedBox(width: 12),
                           itemBuilder: (context, index) {
                             final m = myList[index];
+                            final selected = _selectedMyListMovies
+                                .containsKey(_selectionKey(m));
                             return SizedBox(
                               width: 114,
                               child: TvFocusable(
                                 borderRadius: BorderRadius.circular(6),
-                                onTap: () => context.pushNamed(
-                                  'movie_details_plain',
-                                  extra: m,
-                                ),
+                                onTap: () {
+                                  if (_isSelectingMyList) {
+                                    _toggleMyListSelection(m);
+                                  } else {
+                                    context.pushNamed(
+                                      'movie_details_plain',
+                                      extra: m,
+                                    );
+                                  }
+                                },
+                                onLongPress: () => _toggleMyListSelection(m),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(6),
-                                  child: PosterImage(
-                                    url: m.imageUrl,
-                                    headers: m.imageHeaders,
-                                    fallbacks: m.fallbackPosterCandidates,
-                                    title: m.title,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      PosterImage(
+                                        url: m.imageUrl,
+                                        headers: m.imageHeaders,
+                                        fallbacks: m.fallbackPosterCandidates,
+                                        title: m.title,
+                                      ),
+                                      if (_isSelectingMyList)
+                                        Positioned(
+                                          top: 5,
+                                          right: 5,
+                                          child: Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: const BoxDecoration(
+                                              color: Colors.black87,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              selected
+                                                  ? Icons.check_circle
+                                                  : Icons.circle_outlined,
+                                              color: selected
+                                                  ? _kNetflixRed
+                                                  : Colors.white,
+                                              size: 22,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),

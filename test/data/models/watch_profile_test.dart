@@ -41,7 +41,40 @@ void main() {
       expect(service.isSeries, isTrue);
     });
 
-    test('ignores malformed list entries', () {
+    test('round-trips explicit watchlist removal changes', () {
+      const movie = MovieModel(
+        services: [
+          ServiceMovieModel(
+            service: SupportedService.filman,
+            url: 'https://filman.cc/title/example',
+            title: 'Usunięty film',
+            imageUrl: 'https://example.com/poster.jpg',
+          ),
+        ],
+      );
+      const profile = WatchProfile(
+        id: '1',
+        name: 'Główne',
+        updatedAtMillis: 1720000001000,
+        watchlistChanges: [
+          WatchlistMovieChange(
+            movie: movie,
+            updatedAtMillis: 1720000001000,
+            removed: true,
+          ),
+        ],
+      );
+
+      final decoded = WatchProfile.fromMap(profile.toMap());
+
+      expect(decoded.watchlist, isEmpty);
+      expect(decoded.watchlistChanges.single.removed, isTrue);
+      expect(decoded.watchlistChanges.single.legacy, isFalse);
+      expect(decoded.watchlistChanges.single.updatedAtMillis, 1720000001000);
+      expect(decoded.watchlistChanges.single.movie.title, 'Usunięty film');
+    });
+
+    test('ignores malformed list entries and malformed change records', () {
       final profile = WatchProfile.fromMap({
         'id': '1',
         'name': 'Profil 1',
@@ -49,9 +82,14 @@ void main() {
           'not a movie',
           {'services': []},
         ],
+        'watchlistChanges': [
+          'not a change',
+          {'movie': {'services': []}},
+        ],
       });
 
       expect(profile.watchlist, isEmpty);
+      expect(profile.watchlistChanges, isEmpty);
       expect(profile.updatedAtMillis, 0);
     });
   });

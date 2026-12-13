@@ -8,18 +8,37 @@ import 'package:hive/hive.dart';
 import 'package:purevideo/core/config/firebase_sync_config.dart';
 import 'package:purevideo/core/services/secure_storage_service.dart';
 import 'package:purevideo/core/services/settings_service.dart';
-import 'package:purevideo/data/models/movie_model.dart';
+import 'package:purevideo/core/services/watch_profile_merger.dart';
 import 'package:purevideo/data/models/watch_profile.dart';
 
 const String _refreshTokenStorageKey = 'pv_list_sync_refresh_token';
 const String _syncEmailStorageKey = 'pv_list_sync_email';
 const String _syncUserIdStorageKey = 'pv_list_sync_user_id';
 
-/// Uses Firebase Authentication and Firestore REST APIs so the same sync path
-/// works on Android/TV and Windows without a Windows Firebase native plugin.
+class QrLoginSession {
+  final String sessionId;
+  final String pollSecret;
+  final String confirmationCode;
+  final DateTime expiresAt;
+
+  const QrLoginSession({
+    required this.sessionId,
+    required this.pollSecret,
+    required this.confirmationCode,
+    required this.expiresAt,
+  });
+
+  /// The QR contains only a short-lived, random session identifier. The
+  /// separate polling secret stays in memory on the TV/PC and is never encoded.
+  String get qrPayload => 'purevideo-sync://qr-login/$sessionId';
+}
+
+/// Uses Firebase Authentication, Firestore REST APIs, and HTTPS Cloud
+/// Functions so Android/TV and Windows share the same sync and QR flow.
 class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
   final Dio _dio;
   final SettingsService _settings;
+  final WatchProfileMerger _profileMerger = const WatchProfileMerger();
 
   WatchlistSyncService({required Dio dio, required SettingsService settings})
       : _dio = dio,
@@ -27,6 +46,7 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
 
   StreamSubscription<BoxEvent>? _settingsSubscription;
   Timer? _syncDebounce;
+  Timer? _periodicSyncTimer;
   bool _initialized = false;
   bool _disposed = false;
   bool _isSyncing = false;
@@ -91,6 +111,7 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     _setStatus(WatchlistSyncStatus.syncing);
+    _ensurePeriodicSync();
     unawaited(_restoreSessionAndSync());
   }
 
@@ -99,6 +120,140 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<bool> signIn(String email, String password) =>
       _authenticate(email, password, create: false);
+
+  Future<QrLoginSession> createQrLoginSession() async {
+    if (isSignedIn) {
+      throw const FormatException(
+        'To urządzenie jest już zalogowane do PureVideo Sync.',
+      );
+    }
+    final data = await _callQrFunction('createQrLoginSession', const <String, dynamic>{});
+    final sessionId = data['sessionId']?.toString() ?? '';
+    final pollSecret = data['pollSecret']?.toString() ?? '';
+    final confirmationCode = data['confirmationCode']?.toString() ?? '';
+    final expiresAtMillis = int.tryParse(data['expiresAtMillis']?.toString() ?? '');
+    if (sessionId.isEmpty ||
+        pollSecret.isEmpty ||
+        confirmationCode.length != 6 ||
+        expiresAtMillis == null) {
+      throw const FormatException(
+        'Firebase zwrócił nieprawidłową sesję logowania QR.',
+      );
+    }
+    return QrLoginSession(
+      sessionId: sessionId,
+      pollSecret: pollSecret,
+      confirmationCode: confirmationCode,
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(expiresAtMillis),
+    );
+  }
+
+  Future<void> approveQrLoginSession({
+    required String sessionId,
+    required String confirmationCode,
+  }) async {
+    if (!isSignedIn) {
+      throw const FormatException(
+        'Zaloguj się do PureVideo Sync na telefonie przed zatwierdzeniem.',
+      );
+    }
+    if (!RegExp(r'^[A-Za-z0-9_-]{32}$').hasMatch(sessionId) ||
+        confirmationCode.length != 6 ||
+        confirmationCode.codeUnits.any((digit) => digit < 48 || digit > 57)) {
+      throw const FormatException('Wpisz sześciocyfrowy kod z ekranu TV/PC.');
+    }
+    final token = await _validIdToken();
+    await _callQrFunction(
+      'approveQrLoginSession',
+      {
+        'sessionId': sessionId,
+        'confirmationCode': confirmationCode,
+      },
+      idToken: token,
+    );
+  }
+
+  /// Polls a pending QR session. On approval, the short-lived Firebase custom
+  /// token is exchanged immediately for this device's normal refresh session.
+  Future<String> pollQrLoginSession(QrLoginSession session) async {
+    final data = await _callQrFunction(
+      'pollQrLoginSession',
+      {
+        'sessionId': session.sessionId,
+        'pollSecret': session.pollSecret,
+      },
+    );
+    final status = data['status']?.toString() ?? 'pending';
+    if (status != 'approved') return status;
+
+    final customToken = data['customToken']?.toString();
+    if (customToken == null || customToken.isEmpty) {
+      throw const FormatException(
+        'Brak tokenu jednorazowego logowania. Utwórz nowy kod QR.',
+      );
+    }
+    try {
+      final response = await _dio.postUri(
+        _authUri('accounts:signInWithCustomToken'),
+        data: {
+          'token': customToken,
+          'returnSecureToken': true,
+        },
+      );
+      await _acceptAuthResponse(_asMap(response.data));
+      await syncNow();
+      return 'completed';
+    } catch (error) {
+      throw FormatException(_friendlyError(error));
+    }
+  }
+
+  Future<Map<String, dynamic>> _callQrFunction(
+    String functionName,
+    Map<String, dynamic> data, {
+    String? idToken,
+  }) async {
+    final uri = Uri.parse(
+      '${FirebaseSyncConfig.functionsBaseUrl}/$functionName',
+    );
+    try {
+      final response = await _dio.postUri(
+        uri,
+        data: data,
+        options: Options(
+          headers: {
+            if (idToken != null) 'Authorization': 'Bearer $idToken',
+          },
+        ),
+      );
+      return _asMap(response.data);
+    } on DioException catch (error) {
+      final body = _asMap(error.response?.data);
+      final detail = _asMap(body['error']);
+      final code = detail['code']?.toString();
+      if (error.response?.statusCode == 404 && code == null) {
+        throw const FormatException(
+          'Usługa logowania QR nie jest wdrożona w Firebase. Wdróż funkcje Cloud Functions.',
+        );
+      }
+      final message = switch (code) {
+        'INVALID_CONFIRMATION_CODE' =>
+          'Kod potwierdzający jest nieprawidłowy. Sprawdź kod na ekranie TV/PC.',
+        'QR_SESSION_EXPIRED' => 'Kod QR wygasł. Utwórz nową sesję logowania.',
+        'QR_SESSION_NOT_PENDING' =>
+          'Ta sesja QR została już użyta lub anulowana.',
+        'QR_SESSION_LOCKED' =>
+          'Zbyt wiele błędnych kodów. Utwórz nową sesję QR na TV/PC.',
+        'INVALID_QR_SESSION' =>
+          'Nieprawidłowa sesja QR. Zamknij okno i wygeneruj nowy kod.',
+        'UNAUTHENTICATED' => 'Zaloguj się do PureVideo Sync na telefonie.',
+        'QR_RATE_LIMITED' =>
+          'Wygenerowano zbyt wiele kodów QR. Odczekaj chwilę i spróbuj ponownie.',
+        _ => _friendlyError(error),
+      };
+      throw FormatException(message);
+    }
+  }
 
   Future<bool> _authenticate(
     String email,
@@ -140,6 +295,8 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> signOut() async {
     _syncDebounce?.cancel();
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = null;
     _idToken = null;
     _refreshToken = null;
     _userId = null;
@@ -197,6 +354,8 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
       if (_firebaseErrorCode(error) == 'INVALID_GRANT') {
         await SecureStorageService.deleteData(_refreshTokenStorageKey);
         await SecureStorageService.deleteData(_syncUserIdStorageKey);
+        _periodicSyncTimer?.cancel();
+        _periodicSyncTimer = null;
         _refreshToken = null;
         _userId = null;
         _idToken = null;
@@ -242,6 +401,7 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
     if (_email != null) {
       await SecureStorageService.saveData(_syncEmailStorageKey, _email!);
     }
+    _ensurePeriodicSync();
   }
 
   Future<String> _validIdToken() async {
@@ -287,8 +447,8 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
         continue;
       }
 
-      final selected = _resolveProfileConflict(localProfile, remoteProfile);
-      if (!_profilesEqual(selected, localProfile)) {
+      final selected = _profileMerger.merge(localProfile, remoteProfile);
+      if (!_profileMerger.profilesEqual(selected, localProfile)) {
         _applyingRemoteData = true;
         try {
           await _settings.setWatchProfileData(selected);
@@ -296,7 +456,7 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
           _applyingRemoteData = false;
         }
       }
-      if (!_profilesEqual(selected, remoteProfile)) {
+      if (!_profileMerger.profilesEqual(selected, remoteProfile)) {
         await _writeRemoteProfile(userId, selected);
       }
     }
@@ -404,88 +564,6 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  WatchProfile _resolveProfileConflict(
-    WatchProfile local,
-    WatchProfile remote,
-  ) {
-    // Preserve the user's old, pre-profile local list on its first cloud sync.
-    if (local.updatedAtMillis == 0 && local.watchlist.isNotEmpty) {
-      return _mergeProfiles(local, remote, preferRemoteName: true);
-    }
-    if (local.updatedAtMillis > remote.updatedAtMillis) return local;
-    if (remote.updatedAtMillis > local.updatedAtMillis) return remote;
-    if (_profilesEqual(local, remote)) return local;
-    return _mergeProfiles(local, remote);
-  }
-
-  WatchProfile _mergeProfiles(
-    WatchProfile local,
-    WatchProfile remote, {
-    bool preferRemoteName = false,
-  }) {
-    final movies = _mergeMovies(local.watchlist, remote.watchlist);
-    final selectedName = preferRemoteName
-        ? (remote.name.trim().isEmpty ? local.name : remote.name)
-        : (local.name.trim().isEmpty ? remote.name : local.name);
-    final latestMillis = local.updatedAtMillis > remote.updatedAtMillis
-        ? local.updatedAtMillis
-        : remote.updatedAtMillis;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    return WatchProfile(
-      id: local.id,
-      name: selectedName,
-      watchlist: movies,
-      updatedAtMillis: now > latestMillis ? now : latestMillis + 1,
-    );
-  }
-
-  List<MovieModel> _mergeMovies(
-    List<MovieModel> first,
-    List<MovieModel> second,
-  ) {
-    final merged = <MovieModel>[];
-    for (final movie in [...first, ...second]) {
-      final index = merged.indexWhere((existing) => _sameMovie(existing, movie));
-      if (index == -1) {
-        merged.add(movie);
-      } else {
-        merged[index] = _mergeMovie(merged[index], movie);
-      }
-    }
-    return merged;
-  }
-
-  bool _sameMovie(MovieModel left, MovieModel right) {
-    final rightUrls = right.services
-        .map((service) => service.url.trim().toLowerCase())
-        .where((url) => url.isNotEmpty)
-        .toSet();
-    if (left.services.any(
-      (service) => rightUrls.contains(service.url.trim().toLowerCase()),
-    )) {
-      return true;
-    }
-    return _normalizeTitle(left.title) == _normalizeTitle(right.title);
-  }
-
-  MovieModel _mergeMovie(MovieModel left, MovieModel right) {
-    final servicesByKey = <String, ServiceMovieModel>{};
-    for (final service in [...left.services, ...right.services]) {
-      final url = service.url.trim().toLowerCase();
-      final key = url.isNotEmpty
-          ? url
-          : '${service.service.name}:${_normalizeTitle(service.title)}';
-      servicesByKey.putIfAbsent(key, () => service);
-    }
-    return MovieModel(services: servicesByKey.values.toList());
-  }
-
-  String _normalizeTitle(String title) =>
-      title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-
-  bool _profilesEqual(WatchProfile left, WatchProfile right) =>
-      jsonEncode(left.toMap()) == jsonEncode(right.toMap());
-
   bool _isProfileId(String id) =>
       id == '1' || id == '2' || id == '3' || id == '4';
 
@@ -505,6 +583,18 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
     if (!isSignedIn || _disposed) return;
     _syncDebounce?.cancel();
     _syncDebounce = Timer(const Duration(milliseconds: 650), () {
+      unawaited(syncNow());
+    });
+  }
+
+  /// Pulls remote edits while the app stays open; lifecycle resume also syncs
+  /// immediately so adds and tombstones reach foreground devices automatically.
+  void _ensurePeriodicSync() {
+    if (!isSignedIn || _disposed || _periodicSyncTimer != null) return;
+    _periodicSyncTimer = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
       unawaited(syncNow());
     });
   }
@@ -596,6 +686,7 @@ class WatchlistSyncService extends ChangeNotifier with WidgetsBindingObserver {
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _syncDebounce?.cancel();
+    _periodicSyncTimer?.cancel();
     _settingsSubscription?.cancel();
     super.dispose();
   }

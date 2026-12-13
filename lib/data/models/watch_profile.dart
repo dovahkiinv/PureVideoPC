@@ -1,28 +1,66 @@
 import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 
+class WatchlistMovieChange {
+  final MovieModel movie;
+  final int updatedAtMillis;
+  final bool removed;
+  final bool legacy;
+
+  const WatchlistMovieChange({
+    required this.movie,
+    required this.updatedAtMillis,
+    required this.removed,
+    this.legacy = false,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'movie': WatchProfile._movieToMap(movie),
+        'updatedAtMillis': updatedAtMillis,
+        'removed': removed,
+        'legacy': legacy,
+      };
+
+  factory WatchlistMovieChange.fromMap(Map<dynamic, dynamic> map) {
+    final movie = WatchProfile._movieFromMap(map['movie']);
+    if (movie == null) {
+      throw const FormatException('Invalid watchlist change movie.');
+    }
+    return WatchlistMovieChange(
+      movie: movie,
+      updatedAtMillis: WatchProfile._parseMillis(map['updatedAtMillis']),
+      removed: map['removed'] == true,
+      legacy: map['legacy'] == true,
+    );
+  }
+}
+
 class WatchProfile {
   final String id;
   final String name;
   final List<MovieModel> watchlist;
+  final List<WatchlistMovieChange> watchlistChanges;
   final int updatedAtMillis;
 
   const WatchProfile({
     required this.id,
     required this.name,
     this.watchlist = const [],
+    this.watchlistChanges = const [],
     this.updatedAtMillis = 0,
   });
 
   WatchProfile copyWith({
     String? name,
     List<MovieModel>? watchlist,
+    List<WatchlistMovieChange>? watchlistChanges,
     int? updatedAtMillis,
   }) {
     return WatchProfile(
       id: id,
       name: name ?? this.name,
       watchlist: watchlist ?? this.watchlist,
+      watchlistChanges: watchlistChanges ?? this.watchlistChanges,
       updatedAtMillis: updatedAtMillis ?? this.updatedAtMillis,
     );
   }
@@ -32,6 +70,7 @@ class WatchProfile {
         'name': name,
         'updatedAtMillis': updatedAtMillis,
         'watchlist': watchlist.map(_movieToMap).toList(),
+        'watchlistChanges': watchlistChanges.map((change) => change.toMap()).toList(),
       };
 
   factory WatchProfile.fromMap(Map<dynamic, dynamic> map) {
@@ -42,11 +81,26 @@ class WatchProfile {
             .whereType<MovieModel>()
             .toList()
         : <MovieModel>[];
+    final rawChanges = map['watchlistChanges'];
+    final changes = rawChanges is List
+        ? rawChanges
+            .whereType<Map>()
+            .map((change) {
+              try {
+                return WatchlistMovieChange.fromMap(change);
+              } catch (_) {
+                return null;
+              }
+            })
+            .whereType<WatchlistMovieChange>()
+            .toList()
+        : <WatchlistMovieChange>[];
 
     return WatchProfile(
       id: (map['id'] ?? '').toString(),
       name: (map['name'] ?? '').toString(),
       watchlist: watchlist,
+      watchlistChanges: changes,
       updatedAtMillis: _parseMillis(map['updatedAtMillis']),
     );
   }

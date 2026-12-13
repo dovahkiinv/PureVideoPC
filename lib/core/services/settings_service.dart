@@ -160,11 +160,33 @@ class SettingsService {
     return List.generate(watchProfileCount, (index) {
       final id = '${index + 1}';
       final savedName = names[id]?.trim();
+      final updatedAtMillis = _readProfileUpdatedAt(id);
+      final storedWatchlist = getMyList(profileId: id);
+      final changes = _readWatchlistChanges(
+        id,
+        storedWatchlist,
+        updatedAtMillis,
+      );
+      final watchlist = List<MovieModel>.of(storedWatchlist);
+      for (final change in changes.where((change) => !change.removed)) {
+        if (!watchlist.any(
+          (movie) => _isSameWatchlistMovie(movie, change.movie),
+        )) {
+          watchlist.add(change.movie);
+        }
+      }
+      final filteredWatchlist = watchlist
+          .where((movie) => !changes.any(
+                (change) => change.removed &&
+                    _isSameWatchlistMovie(change.movie, movie),
+              ))
+          .toList(growable: false);
       return WatchProfile(
         id: id,
         name: savedName == null || savedName.isEmpty ? 'Konto $id' : savedName,
-        watchlist: getMyList(profileId: id),
-        updatedAtMillis: _readProfileUpdatedAt(id),
+        watchlist: filteredWatchlist,
+        watchlistChanges: changes,
+        updatedAtMillis: updatedAtMillis,
       );
     }, growable: false);
   }
@@ -196,9 +218,24 @@ class SettingsService {
       names[profile.id] = normalizedName;
       await box.put(_watchProfileNamesKey, jsonEncode(names));
     }
+    final changes = _normalizeWatchlistChanges(
+      profile.watchlist,
+      profile.watchlistChanges,
+      profile.updatedAtMillis,
+    );
+    final watchlist = profile.watchlist
+        .where((movie) => !changes.any(
+              (change) => change.removed &&
+                  _isSameWatchlistMovie(change.movie, movie),
+            ))
+        .toList(growable: false);
+    await box.put(
+      _watchProfileChangesKey(profile.id),
+      _encodeWatchlistChanges(changes),
+    );
     await box.put(
       _watchListKeyForProfile(profile.id),
-      _encodeMyList(profile.watchlist),
+      _encodeMyList(watchlist),
     );
     await box.put(
       _watchProfileUpdatedAtKey(profile.id),
@@ -209,7 +246,34 @@ class SettingsService {
   List<MovieModel> getMyList({String? profileId}) {
     try {
       final resolvedProfileId = _resolveWatchProfileId(profileId);
-      final raw = box.get(_watchListKeyForProfile(resolvedProfileId)) as String?;
+      final stored = _getStoredMyList(resolvedProfileId);
+      final changes = _readWatchlistChanges(
+        resolvedProfileId,
+        stored,
+        _readProfileUpdatedAt(resolvedProfileId),
+      );
+      final movies = List<MovieModel>.of(stored);
+      for (final change in changes.where((change) => !change.removed)) {
+        if (!movies.any(
+          (movie) => _isSameWatchlistMovie(movie, change.movie),
+        )) {
+          movies.add(change.movie);
+        }
+      }
+      return movies
+          .where((movie) => !changes.any(
+                (change) => change.removed &&
+                    _isSameWatchlistMovie(change.movie, movie),
+              ))
+          .toList(growable: true);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  List<MovieModel> _getStoredMyList(String profileId) {
+    try {
+      final raw = box.get(_watchListKeyForProfile(profileId)) as String?;
       if (raw == null || raw.isEmpty) return [];
       final list = jsonDecode(raw) as List;
       return list
@@ -240,31 +304,210 @@ class SettingsService {
     }
   }
 
-  bool isInMyList(MovieModel movie) {
-    final urls = movie.services.map((s) => s.url).toSet();
-    return getMyList().any(
-      (m) =>
-          m.services.any((s) => urls.contains(s.url)) || m.title == movie.title,
-    );
-  }
+  bool isInMyList(MovieModel movie) =>
+      getMyList().any((item) => _isSameWatchlistMovie(item, movie));
 
   void toggleMyList(MovieModel movie) {
     final profileId = activeWatchProfileId;
     final current = getMyList(profileId: profileId);
-    final urls = movie.services.map((s) => s.url).toSet();
-    final idx = current.indexWhere(
-      (m) =>
-          m.services.any((s) => urls.contains(s.url)) || m.title == movie.title,
+    final idx = current.indexWhere((item) => _isSameWatchlistMovie(item, movie));
+    final updatedAtMillis = _nextProfileUpdatedAt(profileId);
+    final changes = _readWatchlistChanges(
+      profileId,
+      current,
+      _readProfileUpdatedAt(profileId),
     );
-    if (idx != -1) {
-      current.removeAt(idx);
-    } else {
-      current.insert(0, movie);
-    }
+    final removed = idx != -1;
+    final changedMovie = removed ? current.removeAt(idx) : movie;
+    if (!removed) current.insert(0, movie);
+    _upsertWatchlistChange(
+      changes,
+      WatchlistMovieChange(
+        movie: changedMovie,
+        updatedAtMillis: updatedAtMillis,
+        removed: removed,
+      ),
+    );
+    box.put(_watchProfileChangesKey(profileId), _encodeWatchlistChanges(changes));
     box.put(_watchListKeyForProfile(profileId), _encodeMyList(current));
-    box.put(_watchProfileUpdatedAtKey(profileId),
-        _nextProfileUpdatedAt(profileId));
+    box.put(_watchProfileUpdatedAtKey(profileId), updatedAtMillis);
   }
+
+  /// Removes several entries in one Hive update so offline state and the
+  /// automatic cloud sync see the deletion as a single profile change.
+  Future<void> removeMoviesFromMyList(
+    Iterable<MovieModel> movies, {
+    String? profileId,
+  }) async {
+    final selected = movies.toList(growable: false);
+    if (selected.isEmpty) return;
+
+    final resolvedProfileId = _resolveWatchProfileId(profileId);
+    final current = getMyList(profileId: resolvedProfileId);
+    final removedMovies = current
+        .where((item) =>
+            selected.any((movie) => _isSameWatchlistMovie(item, movie)))
+        .toList(growable: false);
+    if (removedMovies.isEmpty) return;
+
+    final remaining = current
+        .where((item) =>
+            !selected.any((movie) => _isSameWatchlistMovie(item, movie)))
+        .toList(growable: false);
+    final updatedAtMillis = _nextProfileUpdatedAt(resolvedProfileId);
+    final changes = _readWatchlistChanges(
+      resolvedProfileId,
+      current,
+      _readProfileUpdatedAt(resolvedProfileId),
+    );
+    for (final movie in removedMovies) {
+      _upsertWatchlistChange(
+        changes,
+        WatchlistMovieChange(
+          movie: movie,
+          updatedAtMillis: updatedAtMillis,
+          removed: true,
+        ),
+      );
+    }
+
+    await box.put(
+      _watchProfileChangesKey(resolvedProfileId),
+      _encodeWatchlistChanges(changes),
+    );
+    await box.put(
+      _watchListKeyForProfile(resolvedProfileId),
+      _encodeMyList(remaining),
+    );
+    await box.put(
+      _watchProfileUpdatedAtKey(resolvedProfileId),
+      updatedAtMillis,
+    );
+  }
+
+  bool _isSameWatchlistMovie(MovieModel left, MovieModel right) {
+    final rightUrls = right.services
+        .map((service) => service.url.trim().toLowerCase())
+        .where((url) => url.isNotEmpty)
+        .toSet();
+    if (left.services.any((service) =>
+        rightUrls.contains(service.url.trim().toLowerCase()))) {
+      return true;
+    }
+    return left.title.trim().toLowerCase() == right.title.trim().toLowerCase();
+  }
+
+  List<WatchlistMovieChange> _readWatchlistChanges(
+    String profileId,
+    List<MovieModel> currentWatchlist,
+    int legacyTimestamp,
+  ) {
+    final changes = <WatchlistMovieChange>[];
+    try {
+      final raw = box.get(_watchProfileChangesKey(profileId)) as String?;
+      final decoded = raw == null || raw.isEmpty ? null : jsonDecode(raw);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (item is! Map) continue;
+          try {
+            _upsertWatchlistChange(
+              changes,
+              WatchlistMovieChange.fromMap(item),
+            );
+          } catch (_) {
+            // Ignore malformed per-movie change records.
+          }
+        }
+      }
+    } catch (_) {
+      // Keep the profile usable if a local change record is damaged.
+    }
+    return _normalizeWatchlistChanges(
+      currentWatchlist,
+      changes,
+      legacyTimestamp,
+    );
+  }
+
+  List<WatchlistMovieChange> _normalizeWatchlistChanges(
+    List<MovieModel> currentWatchlist,
+    List<WatchlistMovieChange> existing,
+    int legacyTimestamp,
+  ) {
+    final changes = <WatchlistMovieChange>[];
+    for (final change in existing) {
+      _upsertWatchlistChange(changes, change);
+    }
+    for (final movie in currentWatchlist) {
+      final hasChange = changes.any(
+        (change) => _isSameWatchlistMovie(change.movie, movie),
+      );
+      if (!hasChange) {
+        _upsertWatchlistChange(
+          changes,
+          WatchlistMovieChange(
+            movie: movie,
+            updatedAtMillis: legacyTimestamp,
+            removed: false,
+            legacy: true,
+          ),
+        );
+      }
+    }
+    return changes;
+  }
+
+  void _upsertWatchlistChange(
+    List<WatchlistMovieChange> changes,
+    WatchlistMovieChange candidate,
+  ) {
+    final index = changes.indexWhere(
+      (change) => _isSameWatchlistMovie(change.movie, candidate.movie),
+    );
+    if (index == -1) {
+      changes.add(candidate);
+      return;
+    }
+    final previous = changes[index];
+    final candidateWins = !candidate.legacy && previous.legacy ||
+        (candidate.legacy == previous.legacy &&
+            (candidate.updatedAtMillis > previous.updatedAtMillis ||
+                (candidate.updatedAtMillis == previous.updatedAtMillis &&
+                    candidate.removed &&
+                    !previous.removed)));
+    if (candidateWins) {
+      changes[index] = WatchlistMovieChange(
+        movie: _combineWatchlistMovieData(previous.movie, candidate.movie),
+        updatedAtMillis: candidate.updatedAtMillis,
+        removed: candidate.removed,
+        legacy: candidate.legacy,
+      );
+    } else if (candidate.legacy == previous.legacy &&
+        candidate.updatedAtMillis == previous.updatedAtMillis &&
+        candidate.removed == previous.removed) {
+      changes[index] = WatchlistMovieChange(
+        movie: _combineWatchlistMovieData(previous.movie, candidate.movie),
+        updatedAtMillis: previous.updatedAtMillis,
+        removed: previous.removed,
+        legacy: previous.legacy,
+      );
+    }
+  }
+
+  MovieModel _combineWatchlistMovieData(MovieModel left, MovieModel right) {
+    final servicesByKey = <String, ServiceMovieModel>{};
+    for (final service in [...left.services, ...right.services]) {
+      final url = service.url.trim().toLowerCase();
+      final key = url.isNotEmpty
+          ? url
+          : '${service.service.name}:${service.title.trim().toLowerCase()}';
+      servicesByKey.putIfAbsent(key, () => service);
+    }
+    return MovieModel(services: servicesByKey.values.toList());
+  }
+
+  String _encodeWatchlistChanges(List<WatchlistMovieChange> changes) =>
+      jsonEncode(changes.map((change) => change.toMap()).toList());
 
   int _nextProfileUpdatedAt(String profileId) {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -282,6 +525,9 @@ class SettingsService {
 
   String _watchListKeyForProfile(String profileId) =>
       profileId == '1' ? _myListKey : '${_myListKey}_profile_$profileId';
+
+  String _watchProfileChangesKey(String profileId) =>
+      'watchProfileChanges_$profileId';
 
   String _watchProfileUpdatedAtKey(String profileId) =>
       'watchProfileUpdatedAt_$profileId';

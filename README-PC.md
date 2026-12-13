@@ -66,6 +66,10 @@ Program: `build/linux/x64/release/bundle/` (uruchamiaj `purevideo`).
 - sprawdzanie i instalowanie aktualizacji Windows z paczki ZIP (wymaga folderu
   aplikacji z prawem zapisu)
 
+## Synchronizacja PureVideo Sync
+
+Na Windows wybierz **Ustawienia → Synchronizacja listy → Pokaż kod do logowania telefonem**. Zalogowany do PureVideo Sync telefon z Androidem skanuje QR, a następnie wpisuje sześciocyfrowy kod wyświetlony obok niego, aby zatwierdzić dostęp. Hasło ani długotrwały token nie znajdują się w kodzie QR. Dodania i usunięcia z „Mojej listy” są synchronizowane automatycznie; otwarta aplikacja pobiera zmiany co dwie minuty oraz po wznowieniu.
+
 ## Aktualizacje Windows
 
 Aplikacja sprawdza aktualizacje przy uruchomieniu oraz przez **Ustawienia →
@@ -106,7 +110,7 @@ systemowym, np. `Program Files`.
 - **Powiadomienia systemowe** odtwarzacza (audio_service tylko na Androidzie)
 - **Automatyczny aktualizator na Linuxie** — aktualizacje Linux nadal wymagają
   pobrania nowego buildu ręcznie
-- **Firebase / Crashlytics / analityka** — wyłączone (brak na Windows)
+- **Firebase Analytics / Crashlytics** — wyłączone na Windows; PureVideo Sync działa osobno przez Firebase REST API i Cloud Functions
 
 ## Lista poprawek portowych (vs. oryginał)
 

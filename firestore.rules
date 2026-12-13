@@ -4,5 +4,14 @@ service cloud.firestore {
     match /users/{uid}/profiles/{profileId} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
+
+    // QR pairing records contain temporary login proof. Only Admin SDK code in
+    // Cloud Functions may read or write them; mobile/desktop clients use HTTPS.
+    match /qrLoginSessions/{sessionId} {
+      allow read, write: if false;
+    }
+    match /qrLoginRateLimits/{ipHash} {
+      allow read, write: if false;
+    }
   }
 }

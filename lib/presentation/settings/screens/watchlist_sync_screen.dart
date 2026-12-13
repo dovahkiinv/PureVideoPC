@@ -1,6 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:purevideo/core/services/watchlist_sync_service.dart';
+import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/di/injection_container.dart';
+import 'package:purevideo/presentation/settings/widgets/qr_login_dialog.dart';
+import 'package:purevideo/presentation/settings/widgets/qr_login_scanner_screen.dart';
 
 class WatchlistSyncScreen extends StatefulWidget {
   const WatchlistSyncScreen({super.key});
@@ -39,9 +45,97 @@ class _WatchlistSyncScreenState extends State<WatchlistSyncScreen> {
     }
   }
 
+  Future<void> _showQrLoginDialog() async {
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const QrLoginDialog(),
+    );
+  }
+
+  Future<void> _scanAndApproveQrLogin() async {
+    final sessionId = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => const QrLoginScannerScreen(),
+      ),
+    );
+    if (sessionId == null || !mounted) return;
+
+    final codeController = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Zatwierdź logowanie PureVideo Sync'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Porównaj sześciocyfrowy kod z kodem obok QR na telewizorze lub komputerze. Wpisz go, aby zatwierdzić logowanie.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: codeController,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.done,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                const LengthLimitingTextInputFormatter(6),
+              ],
+              decoration: const InputDecoration(
+                labelText: 'Kod z ekranu TV/PC',
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.pin_outlined),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Anuluj'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Zatwierdź'),
+          ),
+        ],
+      ),
+    );
+    final confirmationCode = codeController.text;
+    codeController.dispose();
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _syncService.approveQrLoginSession(
+        sessionId: sessionId,
+        confirmationCode: confirmationCode,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Logowanie zatwierdzone. TV/PC zaloguje się za chwilę.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FormatException
+          ? error.message
+          : 'Nie udało się zatwierdzić logowania QR.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.sizeOf(context).width >= 700;
+    final canDisplayQr = Platform.isWindows ||
+        (Platform.isAndroid && DeviceUtils.isTv);
+    final canScanQr = Platform.isAndroid && !DeviceUtils.isTv;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Synchronizacja listy'),
@@ -203,6 +297,14 @@ class _WatchlistSyncScreenState extends State<WatchlistSyncScreen> {
                         ),
                       ],
                     ),
+                    if (canDisplayQr) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: isBusy ? null : _showQrLoginDialog,
+                        icon: const Icon(Icons.qr_code_2),
+                        label: const Text('Pokaż kod do logowania telefonem'),
+                      ),
+                    ],
                   ] else ...[
                     Wrap(
                       alignment: WrapAlignment.center,
@@ -218,6 +320,12 @@ class _WatchlistSyncScreenState extends State<WatchlistSyncScreen> {
                           icon: const Icon(Icons.sync),
                           label: const Text('Synchronizuj teraz'),
                         ),
+                        if (canScanQr)
+                          OutlinedButton.icon(
+                            onPressed: isBusy ? null : _scanAndApproveQrLogin,
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: const Text('Zeskanuj kod z TV/PC'),
+                          ),
                         OutlinedButton.icon(
                           onPressed: isBusy
                               ? null

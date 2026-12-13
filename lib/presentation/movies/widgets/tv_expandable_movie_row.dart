@@ -15,6 +15,7 @@ class TvExpandableRowItem {
   final double? progress;
   final String? episodeLabel;
   final String? subtitleOverride;
+  final bool isSelected;
 
   const TvExpandableRowItem({
     required this.movie,
@@ -23,6 +24,7 @@ class TvExpandableRowItem {
     this.progress,
     this.episodeLabel,
     this.subtitleOverride,
+    this.isSelected = false,
   });
 }
 
@@ -34,6 +36,7 @@ class TvExpandableMovieRow extends StatefulWidget {
   final List<TvExpandableRowItem> items;
   final bool autofocusFirst;
   final FocusNode? firstItemFocusNode;
+  final ValueChanged<TvExpandableRowItem>? onItemTap;
   final ValueChanged<TvExpandableRowItem>? onItemLongPress;
 
   const TvExpandableMovieRow({
@@ -42,6 +45,7 @@ class TvExpandableMovieRow extends StatefulWidget {
     required this.items,
     this.autofocusFirst = false,
     this.firstItemFocusNode,
+    this.onItemTap,
     this.onItemLongPress,
   });
 
@@ -215,10 +219,12 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                     focusBorderWidth: 2.5,
                     borderRadius: BorderRadius.circular(10),
                     onFocusChange: (f) => _onCardFocus(index, f),
-                    onTap: () => context.pushNamed(
-                      'movie_details_plain',
-                      extra: item.movie,
-                    ),
+                    onTap: widget.onItemTap != null
+                        ? () => widget.onItemTap!(item)
+                        : () => context.pushNamed(
+                              'movie_details_plain',
+                              extra: item.movie,
+                            ),
                     onLongPress: widget.onItemLongPress != null
                         ? () => widget.onItemLongPress!(item)
                         : null,
@@ -247,6 +253,16 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                                   : Alignment.center,
                               title: item.movie.title,
                             ),
+                            if (item.isSelected)
+                              const Positioned(
+                                top: 8,
+                                right: 8,
+                                child: Icon(
+                                  Icons.check_circle,
+                                  color: kPureVideoRed,
+                                  size: 24,
+                                ),
+                              ),
                             if (isFocused)
                               Container(
                                 decoration: const BoxDecoration(
