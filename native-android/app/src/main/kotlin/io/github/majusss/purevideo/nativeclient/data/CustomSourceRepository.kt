@@ -135,7 +135,8 @@ class CustomSourceRepository(private val store: CustomSourceStore) : NativeCatal
                 if (isPromo(rawTitle)) continue
                 val content = post.optJSONObject("content")?.optString("rendered").orEmpty()
                 if (extractEmbeds(Jsoup.parseBodyFragment(content), config.baseUrl, config.baseUrl).isEmpty()) continue
-                val id = post.optString("id").ifBlank { continue }
+                val id = post.optString("id")
+                if (id.isBlank()) continue
                 val title = cleanDisplayTitle(rawTitle)
                 if (title.isBlank()) continue
                 val target = "${config.baseUrl}/wp-json/wp/v2/posts/$id"
