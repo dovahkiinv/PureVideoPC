@@ -9,6 +9,7 @@ import 'package:purevideo/core/services/watched_service.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/filmweb_model.dart';
 import 'package:purevideo/data/models/movie_model.dart';
+import 'package:purevideo/data/models/watch_profile.dart';
 import 'package:purevideo/data/repositories/movie_repository.dart';
 import 'package:purevideo/data/repositories/video_source_repository.dart';
 import 'package:purevideo/core/utils/device_utils.dart';
@@ -153,6 +154,7 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                 url: s.url,
                 title: s.title,
                 imageUrl: s.imageUrl,
+                isSeries: s.isSeries,
               ))
           .toList(),
     );
@@ -162,42 +164,48 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
     BuildContext context,
     MovieDetailsState state, {
     int? sourceIndex,
+    bool startFromBeginning = false,
   }) {
     final movie = state.movie!;
     if (!state.isLoaded) return;
-    if (movie.isSeries) {
-      int epIdx = 0;
-      final lastWatchedEpNum =
-          state.watched?.lastWatchedEpisode?.watchedEpisode.episode.number;
-      if (lastWatchedEpNum != null &&
-          state.episodes.isNotEmpty) {
-        final found =
-            state.episodes.indexWhere((e) => e.number == lastWatchedEpNum);
-        if (found >= 0) epIdx = found;
+
+    final queryParameters = <String, String>{};
+    if (movie.isSeries && state.seasons.isNotEmpty) {
+      var seasonIndex = state.selectedSeasonIndex
+          .clamp(0, state.seasons.length - 1)
+          .toInt();
+      var episodeIndex = 0;
+      if (startFromBeginning) {
+        seasonIndex = 0;
+      } else {
+        final lastEpisode = state.watched?.lastWatchedEpisode;
+        if (lastEpisode != null) {
+          final lastSeasonIndex = state.seasons.indexWhere(
+            (season) => season.number == lastEpisode.season.number,
+          );
+          if (lastSeasonIndex >= 0) {
+            seasonIndex = lastSeasonIndex;
+            final foundEpisode = state.seasons[seasonIndex].episodes.indexWhere(
+              (episode) =>
+                  episode.number == lastEpisode.watchedEpisode.episode.number,
+            );
+            if (foundEpisode >= 0) episodeIndex = foundEpisode;
+          }
+        }
       }
-      final qp = <String, String>{
-        'season': state.selectedSeasonIndex.toString(),
-        'episode': epIdx.toString(),
-      };
-      if (sourceIndex != null) {
-        qp['source'] = sourceIndex.toString();
-      }
-      context.pushNamed(
-        'player',
-        extra: movie,
-        queryParameters: qp,
-      );
-    } else {
-      final qp = <String, String>{};
-      if (sourceIndex != null) {
-        qp['source'] = sourceIndex.toString();
-      }
-      context.pushNamed(
-        'player',
-        extra: movie,
-        queryParameters: qp,
-      );
+      queryParameters['season'] = seasonIndex.toString();
+      queryParameters['episode'] = episodeIndex.toString();
     }
+    if (sourceIndex != null) {
+      queryParameters['source'] = sourceIndex.toString();
+    }
+    if (startFromBeginning) queryParameters['fromStart'] = '1';
+
+    context.pushNamed(
+      'player',
+      extra: movie,
+      queryParameters: queryParameters,
+    );
   }
 
   Widget _buildSourceBadge(String text, Color bg, Color fg) {
@@ -583,7 +591,8 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                               color: const Color(0xFF1F1F1F),
                               borderRadius: BorderRadius.circular(12),
                               child: InkWell(
-                                autofocus: idx == 0 && DeviceUtils.isTv,
+                                autofocus: idx == 0 &&
+                                    DeviceUtils.isWideLayout(ctx),
                                 focusColor: Colors.white.withAlpha(36),
                                 borderRadius: BorderRadius.circular(12),
                                 onTap: () {
@@ -700,6 +709,71 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
     );
   }
 
+  List<int>? _latestAvailableEpisode(MovieDetailsState state) {
+    final seasons = state.seasons
+        .where((season) => season.episodes.isNotEmpty)
+        .toList()
+      ..sort((left, right) => left.number.compareTo(right.number));
+    if (seasons.isEmpty) return null;
+    final season = seasons.last;
+    final episodes = List<EpisodeModel>.from(season.episodes)
+      ..sort((left, right) => left.number.compareTo(right.number));
+    final episode = episodes.last;
+    return [season.number, episode.number];
+  }
+
+  bool _hasNewEpisodes(
+    FollowedSeriesChange? followed,
+    List<int>? latest,
+  ) {
+    if (followed == null || followed.removed || latest == null) return false;
+    return latest[0] > followed.seenThroughSeason ||
+        (latest[0] == followed.seenThroughSeason &&
+            latest[1] > followed.seenThroughEpisode);
+  }
+
+  void _toggleFollowedSeries(MovieModel movie, List<int>? latestEpisode) {
+    _settingsService.toggleFollowedSeries(
+      movie,
+      seenThroughSeason: latestEpisode?[0] ?? 0,
+      seenThroughEpisode: latestEpisode?[1] ?? 0,
+    );
+  }
+
+  Widget _buildNewEpisodeBanner(MovieModel movie, List<int> episode) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1C3022),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.green.shade700),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.new_releases_outlined, color: Colors.greenAccent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Nowy odcinek dostępny: S${episode[0]}:E${episode[1]}',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => _settingsService.markFollowedSeriesSeen(
+              movie,
+              seasonNumber: episode[0],
+              episodeNumber: episode[1],
+            ),
+            child: const Text('Oznacz'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMovieDetails(BuildContext context, MovieDetailsState state) {
     final movie = state.movie!;
     final movieModel = _asMovieModel(movie);
@@ -721,6 +795,13 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
     final directSources = (movie.directUrls ?? const <VideoSource>[])
         .where((s) => !s.host.contains('(Web)'))
         .toList();
+    final backdropPoster = PosterImage(
+      url: movie.imageUrl,
+      headers: movie.imageHeaders,
+      fallbacks: movie.fallbackPosterCandidates,
+      decodeWidth: DeviceUtils.isTv ? 480 : 640,
+      title: movie.title,
+    );
 
     final width = MediaQuery.sizeOf(context).width;
     final bool isWide = DeviceUtils.isWideLayout(context);
@@ -732,6 +813,13 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
       body: SettingsListenable(
         builder: (context, box, _) {
           final inMyList = _settingsService.isInMyList(movieModel);
+          final followedChange = movie.isSeries
+              ? _settingsService.getFollowedSeriesChange(movieModel)
+              : null;
+          final latestEpisode = _latestAvailableEpisode(state);
+          final hasNewEpisodes =
+              _hasNewEpisodes(followedChange, latestEpisode);
+          final isFollowing = followedChange != null && !followedChange.removed;
           return CustomScrollView(
             slivers: [
               if (isWide)
@@ -745,17 +833,15 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                           fit: StackFit.expand,
                           children: [
                             ClipRect(
-                              child: ImageFiltered(
-                                imageFilter:
-                                    ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                                child: PosterImage(
-                                  url: movie.imageUrl,
-                                  headers: movie.imageHeaders,
-                                  fallbacks: movie.fallbackPosterCandidates,
-                                  decodeWidth: 640,
-                                  title: movie.title,
-                                ),
-                              ),
+                              child: DeviceUtils.isTv
+                                  ? backdropPoster
+                                  : ImageFiltered(
+                                      imageFilter: ImageFilter.blur(
+                                        sigmaX: 22,
+                                        sigmaY: 22,
+                                      ),
+                                      child: backdropPoster,
+                                    ),
                             ),
                             Container(
                               decoration: const BoxDecoration(
@@ -961,7 +1047,8 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                                               child: _buildPlayButton(
                                                 context,
                                                 state,
-                                                autofocus: DeviceUtils.isTv,
+                                                autofocus:
+                                                    DeviceUtils.isWideLayout(context),
                                               ),
                                             ),
                                             if (!movie.isSeries &&
@@ -1037,8 +1124,53 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                                                 ),
                                               ),
                                             ),
+                                            if (movie.isSeries)
+                                              OutlinedButton.icon(
+                                                onPressed: () =>
+                                                    _toggleFollowedSeries(
+                                                  movieModel,
+                                                  latestEpisode,
+                                                ),
+                                                style: OutlinedButton.styleFrom(
+                                                  backgroundColor:
+                                                      const Color(0xFF1E1E1E),
+                                                  foregroundColor: Colors.white,
+                                                  side: const BorderSide(
+                                                    color: Colors.white24,
+                                                  ),
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    vertical: 12,
+                                                    horizontal: 16,
+                                                  ),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(6),
+                                                  ),
+                                                ),
+                                                icon: Icon(
+                                                  isFollowing
+                                                      ? Icons.notifications_active_outlined
+                                                      : Icons.notifications_none_outlined,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                                label: Text(
+                                                  isFollowing
+                                                      ? 'Przestań obserwować'
+                                                      : 'Obserwuj serial',
+                                                ),
+                                              ),
                                           ],
                                         ),
+                                        if (hasNewEpisodes &&
+                                            latestEpisode != null) ...[
+                                          const SizedBox(height: 12),
+                                          _buildNewEpisodeBanner(
+                                            movieModel,
+                                            latestEpisode,
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
@@ -1291,6 +1423,19 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                               onTap: () =>
                                   _settingsService.toggleMyList(movieModel),
                             ),
+                            if (movie.isSeries)
+                              _buildActionIcon(
+                                icon: isFollowing
+                                    ? Icons.notifications_active_outlined
+                                    : Icons.notifications_none_outlined,
+                                label: isFollowing
+                                    ? 'Przestań obserwować'
+                                    : 'Obserwuj serial',
+                                onTap: () => _toggleFollowedSeries(
+                                  movieModel,
+                                  latestEpisode,
+                                ),
+                              ),
                             if (!movie.isSeries && directSources.isNotEmpty)
                               _buildActionIcon(
                                 icon: Icons.dns_rounded,
@@ -1327,6 +1472,10 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
                               ),
                           ],
                         ),
+                        if (hasNewEpisodes && latestEpisode != null) ...[
+                          const SizedBox(height: 12),
+                          _buildNewEpisodeBanner(movieModel, latestEpisode),
+                        ],
                         const SizedBox(height: 16),
                         const Divider(color: Colors.white12, height: 1),
                       ],
@@ -1430,43 +1579,75 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
     MovieDetailsState state, {
     bool autofocus = false,
   }) {
-    return ElevatedButton.icon(
-      autofocus: autofocus,
-      onPressed: () => _openPlayer(context, state),
-      icon: state.isLoaded
-          ? const Icon(Icons.play_arrow, color: Colors.black, size: 26)
-          : const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.2,
-                color: Colors.black,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ElevatedButton.icon(
+          autofocus: autofocus,
+          onPressed: () => _openPlayer(context, state),
+          icon: state.isLoaded
+              ? const Icon(Icons.play_arrow, color: Colors.black, size: 26)
+              : const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.black,
+                  ),
+                ),
+          label: Text(
+            state.isLoaded ? watchedText(state) : 'Wczytywanie źródeł...',
+            style: const TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.w800,
+              fontSize: 15.5,
+            ),
+          ),
+          style: ButtonStyle(
+            backgroundColor: const WidgetStatePropertyAll(Colors.white),
+            foregroundColor: const WidgetStatePropertyAll(Colors.black),
+            overlayColor: WidgetStatePropertyAll(_kNetflixRed.withAlpha(45)),
+            padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+            ),
+            minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 0)),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+            ),
+            side: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.focused)) {
+                return const BorderSide(color: _kNetflixRed, width: 3.0);
+              }
+              return BorderSide.none;
+            }),
+          ),
+        ),
+        if (state.isLoaded && state.watched != null) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => _openPlayer(
+              context,
+              state,
+              startFromBeginning: true,
+            ),
+            icon: const Icon(Icons.restart_alt_rounded, size: 20),
+            label: Text(
+              state.movie!.isSeries
+                  ? 'Zacznij serial od początku'
+                  : 'Zacznij od początku',
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Colors.white38),
+              minimumSize: const Size(double.infinity, 0),
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
               ),
             ),
-      label: Text(
-        state.isLoaded ? watchedText(state) : 'Wczytywanie źródeł...',
-        style: const TextStyle(
-          color: Colors.black,
-          fontWeight: FontWeight.w800,
-          fontSize: 15.5,
-        ),
-      ),
-      style: ButtonStyle(
-        backgroundColor: const WidgetStatePropertyAll(Colors.white),
-        foregroundColor: const WidgetStatePropertyAll(Colors.black),
-        overlayColor: WidgetStatePropertyAll(_kNetflixRed.withAlpha(45)),
-        padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(vertical: 12, horizontal: 16)),
-        minimumSize: const WidgetStatePropertyAll(Size(double.infinity, 0)),
-        shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-        side: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.focused)) {
-            return const BorderSide(color: _kNetflixRed, width: 3.0);
-          }
-          return BorderSide.none;
-        }),
-      ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -1565,8 +1746,11 @@ class _MovieDetailsViewState extends State<MovieDetailsView> {
           ),
           itemBuilder: (context, index) {
             final episode = state.episodes[index];
-            final watchedEp =
-                _watchedService.getByEpisode(state.movie!, episode);
+            final watchedEp = _watchedService.getByEpisode(
+              state.movie!,
+              episode,
+              seasonNumber: state.seasons[state.selectedSeasonIndex].number,
+            );
             final bool isWatched = watchedEp != null && watchedEp.watchedTime > 0;
 
             return ListTile(

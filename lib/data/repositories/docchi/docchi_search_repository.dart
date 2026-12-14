@@ -64,6 +64,7 @@ class DocchiSearchRepository implements SearchRepository {
           title: displayTitle,
           imageUrl: cover,
           category: isMovie ? 'Anime' : 'Anime|Seriale',
+          isSeries: !isMovie,
         ),
       ));
     }

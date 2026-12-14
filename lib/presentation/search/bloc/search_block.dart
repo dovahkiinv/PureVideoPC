@@ -46,6 +46,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
 
       final merge = getIt<MergeService>();
       final results = <MovieModel>[];
+      final failedSources = <String>[];
 
       final searchFutures = loggedServiceEntries.map((entry) async {
         try {
@@ -54,6 +55,7 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
               .timeout(const Duration(seconds: 18));
         } catch (e) {
           debugPrint('Search error on ${entry.key}: $e');
+          failedSources.add(entry.key.displayName);
           return <ServiceMovieModel>[];
         }
       }).toList();
@@ -69,7 +71,8 @@ class SearchBloc extends Bloc<SearchEvent, SearchState> {
         await merge.addFromServiceTemp(clean, results);
       }
 
-      emit(SearchLoaded(results));
+      failedSources.sort();
+      emit(SearchLoaded(results, sourceFailures: failedSources));
     } catch (e) {
       emit(SearchError(e.toString()));
     }

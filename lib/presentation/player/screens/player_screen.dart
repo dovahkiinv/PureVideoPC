@@ -22,6 +22,7 @@ class PlayerScreen extends StatefulWidget {
   final int? seasonIndex;
   final int? episodeIndex;
   final int? initialSourceIndex;
+  final bool startFromBeginning;
 
   const PlayerScreen({
     super.key,
@@ -29,6 +30,7 @@ class PlayerScreen extends StatefulWidget {
     this.seasonIndex,
     this.episodeIndex,
     this.initialSourceIndex,
+    this.startFromBeginning = false,
   });
 
   @override
@@ -47,6 +49,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         seasonIndex: widget.seasonIndex,
         episodeIndex: widget.episodeIndex,
         initialSourceIndex: widget.initialSourceIndex,
+        startFromBeginning: widget.startFromBeginning,
       ));
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -227,7 +230,7 @@ class _PlayerViewState extends State<PlayerView> {
                             : const Color(0xFF1F1F1F),
                         borderRadius: BorderRadius.circular(12),
                         child: InkWell(
-                          autofocus: idx == 0 && DeviceUtils.isTv,
+                          autofocus: idx == 0 && DeviceUtils.isWideLayout(ctx),
                           focusColor: Colors.white24,
                           borderRadius: BorderRadius.circular(12),
                           onTap: () {
@@ -354,15 +357,7 @@ class _PlayerViewState extends State<PlayerView> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocConsumer<PlayerBloc, PlayerState>(
-      listenWhen: (prev, curr) => prev.errorMessage != curr.errorMessage,
-      listener: (context, state) {
-        if (state.errorMessage != null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(state.errorMessage!)),
-          );
-        }
-      },
+    return BlocBuilder<PlayerBloc, PlayerState>(
       buildWhen: (prev, curr) =>
           prev.isLoading != curr.isLoading ||
           prev.errorMessage != curr.errorMessage ||
@@ -414,13 +409,43 @@ class _PlayerViewState extends State<PlayerView> {
   }
 
   Widget _buildErrorView(BuildContext context, PlayerState state) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: ErrorView(
-        message: state.errorMessage!,
-        onRetry: () {
-          context.read<PlayerBloc>().add(const LoadVideoSources());
-        },
+    void goBack() {
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/');
+      }
+    }
+
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.escape ||
+                event.logicalKey == LogicalKeyboardKey.goBack)) {
+          goBack();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          title: const Text('Odtwarzanie'),
+          leading: IconButton(
+            tooltip: 'Wróć do filmu',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: goBack,
+          ),
+        ),
+        body: ErrorView(
+          message: state.errorMessage!,
+          onRetry: () {
+            context.read<PlayerBloc>().add(const LoadVideoSources());
+          },
+        ),
       ),
     );
   }
@@ -591,7 +616,7 @@ class _PlayerViewState extends State<PlayerView> {
       listenWhen: (prev, curr) =>
           prev.isOverlayVisible != curr.isOverlayVisible,
       listener: (context, overlayState) {
-        if (!DeviceUtils.isTv) return;
+        if (!DeviceUtils.isWideLayout(context)) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           if (overlayState.isOverlayVisible) {
@@ -801,9 +826,9 @@ class _PlayerViewState extends State<PlayerView> {
                       children: [
                         _buildTopBar(context, state, bloc),
                         _buildCenterControls(state, bloc),
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           _buildBrightnessControl(context, bloc),
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           _buildVolumeControl(context, bloc),
                         _buildBottomBar(context, state, bloc),
                       ],
@@ -1135,6 +1160,33 @@ class _PlayerViewState extends State<PlayerView> {
                   _buildNextEpisodeButton(context),
                   const SizedBox(width: 4),
                 ],
+                if (!state.isCasting)
+                  PopupMenuButton<double>(
+                    tooltip: 'Szybkość odtwarzania',
+                    initialValue: state.playbackRate,
+                    onSelected: (rate) => bloc.add(ChangePlaybackRate(rate)),
+                    itemBuilder: (context) => [
+                      for (final rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                        PopupMenuItem<double>(
+                          value: rate,
+                          child: Text(
+                            rate == 1.0
+                                ? 'Normalna (1.0×)'
+                                : '${rate.toStringAsFixed(rate == 0.75 || rate == 1.25 ? 2 : 1)}×',
+                          ),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text(
+                        '${state.playbackRate.toStringAsFixed(state.playbackRate == 0.75 || state.playbackRate == 1.25 ? 2 : 1)}×',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
                 IconButton(
                   focusColor: Colors.white24,
                   tooltip: state.isImersive

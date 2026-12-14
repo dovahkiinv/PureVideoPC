@@ -6,6 +6,7 @@ import 'package:purevideo/core/services/cast_proxy_service.dart';
 import 'package:purevideo/core/services/merg_service.dart';
 import 'package:purevideo/core/services/settings_service.dart';
 import 'package:purevideo/core/services/watched_service.dart';
+import 'package:purevideo/core/services/watchlist_sync_service.dart';
 import 'package:purevideo/core/services/captcha_service.dart';
 import 'package:purevideo/core/services/webview_service.dart';
 import 'package:purevideo/core/services/resolve_url_service.dart';
@@ -61,9 +62,16 @@ void setupInjection() {
   getIt.registerSingleton<MergeService>(MergeService());
   getIt.registerSingleton<MediaService>(MediaService());
   getIt.registerSingleton<SettingsService>(SettingsService());
+  getIt.registerSingleton<WatchedService>(WatchedService());
+  getIt.registerSingleton<WatchlistSyncService>(
+    WatchlistSyncService(
+      dio: dio,
+      settings: getIt<SettingsService>(),
+      watched: getIt<WatchedService>(),
+    ),
+  );
   getIt.registerSingleton<ExtraSourcesService>(ExtraSourcesService());
   getIt.registerSingleton<AppUpdateService>(AppUpdateService());
-  getIt.registerSingleton<WatchedService>(WatchedService());
 
   getIt.registerSingleton<FilmwebInfoRepository>(FilmwebInfoRepository());
   getIt.registerSingleton<TvPreviewService>(TvPreviewService(getIt<FilmwebInfoRepository>()));

@@ -7,6 +7,7 @@ import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/core/utils/tv_nav_controller.dart';
 import 'package:purevideo/di/injection_container.dart';
 import 'package:purevideo/presentation/global/widgets/purevideo_logo.dart';
+import 'package:purevideo/presentation/global/widgets/profile_switcher.dart';
 import 'package:purevideo/presentation/global/widgets/tv_focusable.dart';
 import 'package:purevideo/presentation/settings/widgets/app_update_dialog.dart';
 
@@ -250,6 +251,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   }
 
   void _onSelectBranch(int index, {HomeTabFilter? homeFilter}) {
+    final isWide = DeviceUtils.isWideLayout(context);
     final wasSameBranch = index == widget.navigationShell.currentIndex;
     final prevFilter = _tvNav.homeFilter.value;
     if (homeFilter != null) {
@@ -266,12 +268,12 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         index,
         initialLocation: false,
       );
-      if (DeviceUtils.isTv && index != 0) {
+      if (isWide && index != 0) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _focusActiveTabContent(index);
         });
       }
-    } else if (DeviceUtils.isTv && isSameView) {
+    } else if (isWide && isSameView) {
       // Pressing OK on the already-selected pill moves focus into its content
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusActiveTabContent(index);
@@ -341,7 +343,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                             homeFilter: HomeTabFilter.movies),
                         onSelectMyList: () => _onSelectBranch(2),
                         onSelectSettings: () => _onSelectBranch(3),
-                        onOpenAccounts: () => context.pushNamed('accounts'),
                       );
                     },
                   ),
@@ -376,7 +377,6 @@ class _TvTopNavigationBar extends StatelessWidget {
   final VoidCallback onSelectMovies;
   final VoidCallback onSelectMyList;
   final VoidCallback onSelectSettings;
-  final VoidCallback onOpenAccounts;
 
   const _TvTopNavigationBar({
     required this.currentIndex,
@@ -388,7 +388,6 @@ class _TvTopNavigationBar extends StatelessWidget {
     required this.onSelectMovies,
     required this.onSelectMyList,
     required this.onSelectSettings,
-    required this.onOpenAccounts,
   });
 
   @override
@@ -501,63 +500,11 @@ class _TvTopNavigationBar extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            // Right: Frosted Profile Switcher Pill (trybox.app right zone)
+            // Right: quick switcher for local profiles 1–4.
             FocusTraversalOrder(
               order: const NumericFocusOrder(6),
-              child: TvFocusable(
+              child: ProfileSwitcher(
                 focusNode: tvNav.topNavAccountsNode,
-                borderRadius: BorderRadius.circular(999),
-                focusScale: 1.04,
-                ensureVisibleOnFocus: false,
-                onTap: onOpenAccounts,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(165),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: Colors.white.withAlpha(32),
-                      width: 1.0,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: [kPureVideoRed, Color(0xFF7D0008)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                        ),
-                        child: const Icon(
-                          Icons.person_rounded,
-                          color: Colors.white,
-                          size: 16,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      const Text(
-                        'Profil',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: Colors.white70,
-                        size: 16,
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ),
           ],

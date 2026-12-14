@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:purevideo/core/services/tv_preview_service.dart';
+import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/di/injection_container.dart';
@@ -15,6 +16,7 @@ class TvExpandableRowItem {
   final double? progress;
   final String? episodeLabel;
   final String? subtitleOverride;
+  final bool isSelected;
 
   const TvExpandableRowItem({
     required this.movie,
@@ -23,6 +25,7 @@ class TvExpandableRowItem {
     this.progress,
     this.episodeLabel,
     this.subtitleOverride,
+    this.isSelected = false,
   });
 }
 
@@ -34,6 +37,7 @@ class TvExpandableMovieRow extends StatefulWidget {
   final List<TvExpandableRowItem> items;
   final bool autofocusFirst;
   final FocusNode? firstItemFocusNode;
+  final ValueChanged<TvExpandableRowItem>? onItemTap;
   final ValueChanged<TvExpandableRowItem>? onItemLongPress;
 
   const TvExpandableMovieRow({
@@ -42,6 +46,7 @@ class TvExpandableMovieRow extends StatefulWidget {
     required this.items,
     this.autofocusFirst = false,
     this.firstItemFocusNode,
+    this.onItemTap,
     this.onItemLongPress,
   });
 
@@ -58,27 +63,17 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _rowKey = GlobalKey();
   final TvPreviewService _previewService = getIt<TvPreviewService>();
+  final ValueNotifier<int?> _focusedIndexListenable = ValueNotifier<int?>(null);
   int? _focusedIndex;
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _focusedIndexListenable.dispose();
     super.dispose();
   }
 
-  bool _isSeriesMovie(MovieModel m) {
-    for (final s in m.services) {
-      final cat = (s.category ?? '').toLowerCase();
-      final url = s.url.toLowerCase();
-      if (cat.contains('serial') ||
-          url.contains('/s/') ||
-          url.contains('/serie/') ||
-          url.contains('serial')) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool _isSeriesMovie(MovieModel movie) => movie.isSeries;
 
   String _ageBadge(MovieModel movie) {
     final cats = movie.services.map((s) => (s.category ?? '').toLowerCase()).join(' ');
@@ -118,7 +113,11 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
     if (hasFocus) {
       final wasInactive = _focusedIndex == null;
       if (mounted && _focusedIndex != index) {
-        setState(() => _focusedIndex = index);
+        _focusedIndex = index;
+        _focusedIndexListenable.value = index;
+        // On TV the card layout stays fixed; rebuild only the preview panel,
+        // not every visible poster, for each Left/Right key press.
+        if (!DeviceUtils.isTv) setState(() {});
       }
       final item = widget.items[index];
       _previewService.requestPreview(item.movie);
@@ -168,7 +167,9 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
           if (insideThisRow) return;
         }
         if (_focusedIndex == index && mounted) {
-          setState(() => _focusedIndex = null);
+          _focusedIndex = null;
+          _focusedIndexListenable.value = null;
+          if (!DeviceUtils.isTv) setState(() {});
         }
       });
     }
@@ -177,12 +178,6 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
   @override
   Widget build(BuildContext context) {
     if (widget.items.isEmpty) return const SizedBox.shrink();
-
-    final focusedItem = (_focusedIndex != null &&
-            _focusedIndex! >= 0 &&
-            _focusedIndex! < widget.items.length)
-        ? widget.items[_focusedIndex!]
-        : null;
 
     return RepaintBoundary(
       child: Container(
@@ -209,13 +204,18 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
               child: ListView.separated(
                 controller: _scrollController,
                 scrollDirection: Axis.horizontal,
-                cacheExtent: 500,
+                cacheExtent: DeviceUtils.isTv ? 180 : 500,
                 padding: const EdgeInsets.symmetric(horizontal: 28),
                 itemCount: widget.items.length,
                 separatorBuilder: (_, __) => const SizedBox(width: _itemSpacing),
                 itemBuilder: (context, index) {
                   final item = widget.items[index];
                   final isFocused = _focusedIndex == index;
+                  // On older TVs keep cards at a fixed width; expanding them
+                  // animates/re-lays out the entire horizontal strip on every
+                  // remote-control focus change. The detail preview below the
+                  // row still updates to the focused title.
+                  final showExpandedCard = isFocused && !DeviceUtils.isTv;
                   final isSeries = _isSeriesMovie(item.movie);
 
                   return TvFocusable(
@@ -227,17 +227,19 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                     focusBorderWidth: 2.5,
                     borderRadius: BorderRadius.circular(10),
                     onFocusChange: (f) => _onCardFocus(index, f),
-                    onTap: () => context.pushNamed(
-                      'movie_details_plain',
-                      extra: item.movie,
-                    ),
+                    onTap: widget.onItemTap != null
+                        ? () => widget.onItemTap!(item)
+                        : () => context.pushNamed(
+                              'movie_details_plain',
+                              extra: item.movie,
+                            ),
                     onLongPress: widget.onItemLongPress != null
                         ? () => widget.onItemLongPress!(item)
                         : null,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 140),
                       curve: Curves.easeOut,
-                      width: isFocused ? _expandedWidth : _portraitWidth,
+                      width: showExpandedCard ? _expandedWidth : _portraitWidth,
                       height: _cardHeight,
                       decoration: BoxDecoration(
                         color: const Color(0xFF1B1B1F),
@@ -254,12 +256,22 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                               headers: item.movie.imageHeaders,
                               fallbacks: item.movie.fallbackPosterCandidates,
                               decodeWidth: 300,
-                              alignment: isFocused
+                              alignment: showExpandedCard
                                   ? const Alignment(0, -0.22)
                                   : Alignment.center,
                               title: item.movie.title,
                             ),
-                            if (isFocused)
+                            if (item.isSelected)
+                              const Positioned(
+                                top: 8,
+                                right: 8,
+                                child: Icon(
+                                  Icons.check_circle,
+                                  color: kPureVideoRed,
+                                  size: 24,
+                                ),
+                              ),
+                            if (showExpandedCard)
                               Container(
                                 decoration: const BoxDecoration(
                                   gradient: LinearGradient(
@@ -317,7 +329,7 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                                   ),
                                 ),
                               ),
-                            if (isFocused)
+                            if (showExpandedCard)
                               Positioned(
                                 left: 14,
                                 right: 14,
@@ -471,73 +483,85 @@ class _TvExpandableMovieRowState extends State<TvExpandableMovieRow> {
                 },
               ),
             ),
-            if (focusedItem != null)
-              ListenableBuilder(
-                listenable: _previewService,
-                builder: (context, _) {
-                  final m = focusedItem.movie;
-                  final isSeries = _isSeriesMovie(m);
-                  final preview = _previewService.getCached(m);
-                  final cat = _cleanCategory(
-                      m.services.isNotEmpty
-                          ? m.services.first.category
-                          : null,
-                      isSeries);
-                  final sources = m.services
-                      .map((s) => s.service.displayName)
-                      .toSet()
-                      .join(' • ');
-                  final ageBadge = _ageBadge(m);
-                  final metaParts = <String>[
-                    ageBadge,
-                    if (focusedItem.subtitleOverride != null &&
-                        focusedItem.subtitleOverride!.isNotEmpty)
-                      focusedItem.subtitleOverride!,
-                    cat,
-                    if (preview?.year != null) '${preview!.year}',
-                    isSeries ? 'Serial' : 'Film',
-                    if (sources.isNotEmpty) sources,
-                  ];
-                  final plotText = (preview != null &&
-                          preview.plot.trim().isNotEmpty)
-                      ? preview.plot.trim()
-                      : 'Naciśnij OK na pilocie, aby zobaczyć źródła, odcinki i rozpocząć odtwarzanie.';
+            ValueListenableBuilder<int?>(
+              valueListenable: _focusedIndexListenable,
+              builder: (context, focusedIndex, _) {
+                if (focusedIndex == null ||
+                    focusedIndex < 0 ||
+                    focusedIndex >= widget.items.length) {
+                  return const SizedBox.shrink();
+                }
+                final focusedItem = widget.items[focusedIndex];
+                final movie = focusedItem.movie;
+                final isSeries = _isSeriesMovie(movie);
+                final category = _cleanCategory(
+                  movie.services.isNotEmpty
+                      ? movie.services.first.category
+                      : null,
+                  isSeries,
+                );
+                final sources = movie.services
+                    .map((service) => service.service.displayName)
+                    .toSet()
+                    .join(' • ');
+                final ageBadge = _ageBadge(movie);
 
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 10, 48, 2),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 740),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            metaParts.join('  •  '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
+                return ListenableBuilder(
+                  listenable: _previewService,
+                  builder: (context, _) {
+                    final preview = _previewService.getCached(movie);
+                    final metaParts = <String>[
+                      ageBadge,
+                      if (focusedItem.subtitleOverride != null &&
+                          focusedItem.subtitleOverride!.isNotEmpty)
+                        focusedItem.subtitleOverride!,
+                      category,
+                      if (preview?.year != null) '${preview!.year}',
+                      isSeries ? 'Serial' : 'Film',
+                      if (sources.isNotEmpty) sources,
+                    ];
+                    final plotText = (preview != null &&
+                            preview.plot.trim().isNotEmpty)
+                        ? preview.plot.trim()
+                        : 'Naciśnij OK na pilocie, aby zobaczyć źródła, odcinki i rozpocząć odtwarzanie.';
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 10, 48, 2),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 740),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              metaParts.join('  •  '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            plotText,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
-                              height: 1.32,
+                            const SizedBox(height: 3),
+                            Text(
+                              plotText,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 13,
+                                height: 1.32,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                );
+              },
+            ),
           ],
         ),
       ),

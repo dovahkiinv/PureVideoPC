@@ -17,6 +17,7 @@ import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/presentation/settings/screens/theme_screen.dart';
 import 'package:purevideo/presentation/settings/screens/extra_sources_screen.dart';
+import 'package:purevideo/presentation/settings/screens/watchlist_sync_screen.dart';
 
 final GoRouter router = GoRouter(
   initialLocation: '/',
@@ -55,6 +56,13 @@ final GoRouter router = GoRouter(
       name: 'extra_sources',
       pageBuilder: (context, state) {
         return const NoTransitionPage(child: ExtraSourcesScreen());
+      },
+    ),
+    GoRoute(
+      path: '/settings/list-sync',
+      name: 'watchlist_sync',
+      pageBuilder: (context, state) {
+        return const NoTransitionPage(child: WatchlistSyncScreen());
       },
     ),
     GoRoute(
@@ -104,16 +112,19 @@ final GoRouter router = GoRouter(
         final int? sourceIndex = (state.uri.queryParameters['source'] != null)
             ? int.tryParse(state.uri.queryParameters['source']!)
             : null;
+        final bool startFromBeginning =
+            state.uri.queryParameters['fromStart'] == '1';
 
         return NoTransitionPage(
           child: PlayerScreen(
             key: ValueKey(
-              '${movie.title}-${seasonIndex ?? 0}-${episodeIndex ?? 0}-${sourceIndex ?? 0}',
+              '${movie.title}-${seasonIndex ?? 0}-${episodeIndex ?? 0}-${sourceIndex ?? 0}-$startFromBeginning',
             ),
             movie: movie,
             seasonIndex: seasonIndex,
             episodeIndex: episodeIndex,
             initialSourceIndex: sourceIndex,
+            startFromBeginning: startFromBeginning,
           ),
         );
       },

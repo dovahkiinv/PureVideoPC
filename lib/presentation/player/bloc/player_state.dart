@@ -17,6 +17,7 @@ class PlayerState extends Equatable {
   final SeekDirection? seekDirection;
   final Duration position;
   final Duration duration;
+  final double playbackRate;
   final List<VideoSource>? videoSources;
   final VideoSource? selectedSource;
   final String? errorMessage;
@@ -37,6 +38,7 @@ class PlayerState extends Equatable {
     this.seekDirection,
     this.position = Duration.zero,
     this.duration = Duration.zero,
+    this.playbackRate = 1.0,
     this.videoSources,
     this.selectedSource,
     this.errorMessage,
@@ -58,6 +60,7 @@ class PlayerState extends Equatable {
     SeekDirection? seekDirection,
     Duration? position,
     Duration? duration,
+    double? playbackRate,
     List<VideoSource>? videoSources,
     VideoSource? selectedSource,
     String? errorMessage,
@@ -80,6 +83,7 @@ class PlayerState extends Equatable {
       seekDirection: seekDirection ?? this.seekDirection,
       position: position ?? this.position,
       duration: duration ?? this.duration,
+      playbackRate: playbackRate ?? this.playbackRate,
       videoSources: videoSources ?? this.videoSources,
       selectedSource: selectedSource ?? this.selectedSource,
       errorMessage: errorMessage,
@@ -102,10 +106,12 @@ class PlayerState extends Equatable {
         seekDirection,
         position,
         duration,
+        playbackRate,
         videoSources,
         selectedSource,
         errorMessage,
         displayState,
         castFramework,
+        pipFramework,
       ];
 }

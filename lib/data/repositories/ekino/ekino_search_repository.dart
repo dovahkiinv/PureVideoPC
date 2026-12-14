@@ -105,6 +105,7 @@ class EkinoSearchRepository extends SearchRepository {
         imageUrl: fullImageUrl,
         url: url,
         category: isSeries ? 'Seriale' : 'Filmy',
+        isSeries: isSeries,
       );
       if (isSeries) {
         seriesList.add(model);

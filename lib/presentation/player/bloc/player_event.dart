@@ -14,17 +14,19 @@ class InitializePlayer extends PlayerEvent {
   final int? seasonIndex;
   final int? episodeIndex;
   final int? initialSourceIndex;
+  final bool startFromBeginning;
 
   const InitializePlayer({
     required this.movie,
     this.seasonIndex,
     this.episodeIndex,
     this.initialSourceIndex,
+    this.startFromBeginning = false,
   });
 
   @override
   List<Object?> get props =>
-      [movie, seasonIndex, episodeIndex, initialSourceIndex];
+      [movie, seasonIndex, episodeIndex, initialSourceIndex, startFromBeginning];
 }
 
 class LoadVideoSources extends PlayerEvent {
@@ -69,6 +71,15 @@ class ChangeVideoSource extends PlayerEvent {
 
   @override
   List<Object> get props => [source];
+}
+
+class ChangePlaybackRate extends PlayerEvent {
+  final double rate;
+
+  const ChangePlaybackRate(this.rate);
+
+  @override
+  List<Object> get props => [rate];
 }
 
 class ToggleControlsVisibility extends PlayerEvent {

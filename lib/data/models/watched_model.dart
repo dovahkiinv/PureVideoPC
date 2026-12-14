@@ -50,6 +50,10 @@ class WatchedMovieModel {
   @HiveField(3)
   final DateTime watchedAt;
 
+  /// Keeps a series restart tombstone for cross-device episode-progress merges.
+  @HiveField(4)
+  final DateTime? episodesResetAt;
+
   WatchedSeasonEpisode? get lastWatchedEpisode {
     if (episodes == null || episodes!.isEmpty) {
       return null;
@@ -75,23 +79,27 @@ class WatchedMovieModel {
     );
   }
 
-  WatchedMovieModel(
-      {required this.movie,
-      required this.watchedTime,
-      required this.watchedAt,
-      this.episodes});
+  WatchedMovieModel({
+    required this.movie,
+    required this.watchedTime,
+    required this.watchedAt,
+    this.episodes,
+    this.episodesResetAt,
+  });
 
   WatchedMovieModel copyWith({
     MovieDetailsModel? movie,
     List<WatchedSeasonEpisode>? episodes,
     int? watchedTime,
     DateTime? watchedAt,
+    DateTime? episodesResetAt,
   }) {
     return WatchedMovieModel(
       movie: movie ?? this.movie,
       episodes: episodes ?? this.episodes,
       watchedTime: watchedTime ?? this.watchedTime,
       watchedAt: watchedAt ?? this.watchedAt,
+      episodesResetAt: episodesResetAt ?? this.episodesResetAt,
     );
   }
 

@@ -98,13 +98,14 @@ class WatchedMovieModelAdapter extends TypeAdapter<WatchedMovieModel> {
       watchedTime: fields[2] as int,
       watchedAt: fields[3] as DateTime,
       episodes: (fields[1] as List?)?.cast<WatchedSeasonEpisode>(),
+      episodesResetAt: fields[4] as DateTime?,
     );
   }
 
   @override
   void write(BinaryWriter writer, WatchedMovieModel obj) {
     writer
-      ..writeByte(4)
+      ..writeByte(5)
       ..writeByte(0)
       ..write(obj.movie)
       ..writeByte(1)
@@ -112,7 +113,9 @@ class WatchedMovieModelAdapter extends TypeAdapter<WatchedMovieModel> {
       ..writeByte(2)
       ..write(obj.watchedTime)
       ..writeByte(3)
-      ..write(obj.watchedAt);
+      ..write(obj.watchedAt)
+      ..writeByte(4)
+      ..write(obj.episodesResetAt);
   }
 
   @override

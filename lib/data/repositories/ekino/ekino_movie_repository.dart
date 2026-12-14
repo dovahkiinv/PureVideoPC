@@ -616,6 +616,7 @@ class EkinoMovieRepository implements MovieRepository {
           imageUrl: imageUrl,
           url: url,
           category: 'Popularne seriale',
+          isSeries: true,
         ));
       }
 
@@ -644,6 +645,7 @@ class EkinoMovieRepository implements MovieRepository {
           imageUrl: imageUrl,
           url: url,
           category: 'Seriale',
+          isSeries: true,
         ));
       }
 
@@ -667,6 +669,7 @@ class EkinoMovieRepository implements MovieRepository {
           imageUrl: imageUrl,
           url: url,
           category: 'Popularne seriale',
+          isSeries: true,
         ));
       }
 
@@ -705,6 +708,7 @@ class EkinoMovieRepository implements MovieRepository {
           imageUrl: imageUrl,
           url: url,
           category: categoryLabel,
+          isSeries: false,
         ));
       }
       return list;
@@ -764,6 +768,10 @@ class EkinoMovieRepository implements MovieRepository {
                 imageUrl: imageUrl,
                 url: url,
                 category: category,
+                isSeries: category.toLowerCase().contains('serial') ||
+                        url.toLowerCase().contains('/serie/')
+                    ? true
+                    : null,
               ));
             }
           }

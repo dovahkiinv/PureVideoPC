@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/core/services/app_update_service.dart';
@@ -94,6 +96,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     final u = widget.update;
     final colorScheme = Theme.of(context).colorScheme;
     final isDev = u.channel == AppUpdateChannel.dev;
+    final isWindows = Platform.isWindows;
 
     return AlertDialog(
       title: Row(
@@ -172,6 +175,13 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
               const SizedBox(height: 4),
               Text(u.description),
             ],
+            if (isWindows) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Po pobraniu aplikacja zamknie się na chwilę, podmieni pliki i uruchomi ponownie. Aktualizacja wymaga zapisywalnego folderu aplikacji.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            ],
             if (_downloading) ...[
               const SizedBox(height: 16),
               LinearProgressIndicator(
@@ -227,17 +237,23 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         ),
         if (_needsUnknownSourcesPerm)
           FilledButton.icon(
-            autofocus: DeviceUtils.isTv,
+            autofocus: DeviceUtils.isWideLayout(context),
             onPressed: _retryInstallAfterPermission,
             icon: const Icon(Icons.install_mobile),
             label: const Text('Zainstaluj ponownie'),
           )
         else
           FilledButton.icon(
-            autofocus: DeviceUtils.isTv,
+            autofocus: DeviceUtils.isWideLayout(context),
             onPressed: _downloading ? null : _startDownloadAndInstall,
             icon: const Icon(Icons.download),
-            label: Text(_downloading ? 'Pobieranie...' : 'Pobierz i aktualizuj'),
+            label: Text(
+              _downloading
+                  ? 'Pobieranie...'
+                  : isWindows
+                      ? 'Pobierz i zainstaluj'
+                      : 'Pobierz i aktualizuj',
+            ),
           ),
       ],
     );

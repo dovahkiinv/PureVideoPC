@@ -447,6 +447,7 @@ class ObejrzyjtoMovieRepository implements MovieRepository {
         imageUrl: poster,
         url: '/watch/${primaryVideo['id']}',
         category: _enrichCategoryWithGenres(data, category),
+        isSeries: false,
       );
     } else {
       final epRangeSize = (data['episode_range_size'] as int?) ?? 1;
@@ -476,6 +477,7 @@ class ObejrzyjtoMovieRepository implements MovieRepository {
         imageUrl: poster,
         url: targetUrl,
         category: _enrichCategoryWithGenres(data, category ?? 'Seriale'),
+        isSeries: true,
       );
     }
   }
