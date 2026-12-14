@@ -1,0 +1,35 @@
+name: Build PureVideo Native Android
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native-android/**'
+      - '.github/workflows/build-native-android.yml'
+
+jobs:
+  build:
+    name: Build native Android app (TV + phone)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build debug APK
+        run: ./native-android/gradlew --no-daemon -p native-android :app:assembleDebug
+
+      - name: Upload native preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureVideo-Native-Preview
+          path: native-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
