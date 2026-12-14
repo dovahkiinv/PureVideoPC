@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
-import 'package:fast_cached_network_image/fast_cached_network_image.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -11,7 +10,6 @@ import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:purevideo/core/services/media_service.dart';
 import 'package:purevideo/core/services/extra_sources_service.dart';
 import 'package:purevideo/core/services/app_update_service.dart';
 import 'package:purevideo/core/services/settings_service.dart';
@@ -49,19 +47,6 @@ void main() async {
       debugPrint('Firebase init skipped: $e');
     }
   }();
-  final posterCacheInitialization = () async {
-    try {
-      await FastCachedImageConfig.init(
-        clearCacheAfter: const Duration(days: 7),
-      );
-    } catch (e) {
-      debugPrint('FastCachedImageConfig init error: $e');
-    }
-  }();
-  await Future.wait<void>([
-    firebaseInitialization,
-    posterCacheInitialization,
-  ]);
 
   try {
     MediaKit.ensureInitialized();
@@ -72,17 +57,9 @@ void main() async {
 
   setupHiveAdapters();
   setupInjection();
-  final mediaServiceInitialization = () async {
-    try {
-      await getIt<MediaService>().init();
-    } catch (e) {
-      debugPrint('MediaService init skipped: $e');
-    }
-  }();
   await Future.wait<void>([
     getIt<SettingsService>().init(),
     getIt<WatchedService>().init(),
-    mediaServiceInitialization,
     DeviceUtils.init(),
   ]);
 
@@ -142,11 +119,19 @@ void main() async {
     }
   } catch (_) {}
 
-  SeriousPython.run('app/app.zip').then((log) {
-    debugPrint('Python log: $log');
-  }).catchError((error) {
-    debugPrint('Error executing Python code: $error');
-  });
-
+  // Let Firebase telemetry initialize alongside local storage and UI setup, but
+  // keep it ready before the first frame can trigger analytics events.
+  await firebaseInitialization;
   runApp(PureVideoApp());
+
+  // The resolver is only needed when a video source must be resolved. Start it
+  // after the first frame so extraction/runtime startup cannot delay the UI's
+  // initial paint.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    SeriousPython.run('app/app.zip').then((log) {
+      debugPrint('Python log: $log');
+    }).catchError((error) {
+      debugPrint('Error executing Python code: $error');
+    });
+  });
 }

@@ -614,16 +614,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }) {
     final rawMap = <String, List<MovieModel>>{};
     final usedKeys = <String>{...excludeKeys};
+    final selectedCategoryKeys = <String>{};
 
     for (final movie in movies) {
       final key = _movieDedupeKey(movie);
       final cats = _extractMovieCategories(movie);
       if (_selectedCategory != null) {
         if (!cats.contains(_selectedCategory)) continue;
+        if (!selectedCategoryKeys.add(key)) continue;
         final bucket = rawMap.putIfAbsent(_selectedCategory!, () => []);
-        if (!bucket.any((m) => _movieDedupeKey(m) == key)) {
-          bucket.add(movie);
-        }
+        bucket.add(movie);
       } else {
         if (!usedKeys.add(key)) continue;
         final primaryCat = _pickPrimaryCategory(cats);
@@ -784,6 +784,7 @@ class _HomeScreenState extends State<HomeScreen> {
               final groupedEntries = _memoGroupedEntries;
 
               return SettingsListenable(
+                keys: _settingsService.homeContentKeys,
                 builder: (context, box, _) {
                   if (!_settingsService.isNetflixStyle) {
                     final gridCols =
