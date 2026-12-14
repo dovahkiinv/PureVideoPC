@@ -33,10 +33,34 @@ jobs:
           "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Run debug unit tests
-        run: ./native-android/gradlew --no-daemon -p native-android :app:testDebugUnitTest
+        id: unit_tests
+        run: |
+          set +e
+          ./native-android/gradlew --no-daemon -p native-android :app:testDebugUnitTest > "$RUNNER_TEMP/gradle-test.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/gradle-test.log"
+          {
+            echo '### Gradle unit-test output (last 100 lines)'
+            echo '```text'
+            tail -n 100 "$RUNNER_TEMP/gradle-test.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Build debug APK
-        run: ./native-android/gradlew --no-daemon -p native-android :app:assembleDebug
+        id: assemble_debug
+        run: |
+          set +e
+          ./native-android/gradlew --no-daemon -p native-android :app:assembleDebug > "$RUNNER_TEMP/gradle-apk.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/gradle-apk.log"
+          {
+            echo '### Gradle APK-build output (last 100 lines)'
+            echo '```text'
+            tail -n 100 "$RUNNER_TEMP/gradle-apk.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Upload native preview APK
         uses: actions/upload-artifact@v7
