@@ -1,17 +1,25 @@
 # PureVideo Native (Android TV + phone)
 
-This is the beginning of a separate Kotlin/Jetpack Compose Android client. It is intentionally kept alongside the Flutter app so the existing Windows client and Flutter Android client remain untouched during the migration.
+This is the separate Kotlin/Jetpack Compose Android client, developed alongside the Flutter app so the existing Windows and Flutter clients remain untouched during migration. Its application ID (`io.github.majusss.purevideo.nativeclient`) lets it coexist with the existing app.
 
-The current `0.1.0` preview is an early functional slice:
+## Preview scope
 
-- Android TV uses a left navigation column and focusable movie cards for remote/D-pad navigation.
-- Phones use a bottom navigation bar and an adaptive movie grid.
-- The home and search screens read catalog data from Docchi.pl, Bajeczki.org, and public/guest Obejrzyj.to pages.
-- Watchlist and watched history are saved locally on the device.
-- Login, other providers, cross-device synchronization, details, and playback are still being migrated.
+- Android TV has a left navigation column and focusable cards for remote/D-pad navigation; phones use bottom navigation and an adaptive movie grid.
+- Catalog adapters cover Docchi.pl, Bajeczki.org, Obejrzyj.to, Filman.cc, Ekino.ws, and configured additional sources. Catalog results are grouped across providers where titles match.
+- Title details include provider descriptions, film links, seasons and episodes. Direct media links use Media3/ExoPlayer; supported embedded hosts use a WebView fallback.
+- The local library supports four profiles, watchlists, history, playback progress and followed series.
+- PureVideo Sync supports email/password authentication, QR-device login, profile/watch-history synchronization and token refresh.
+- Provider sessions can be opened in a WebView. Session cookies and sync credentials are encrypted at rest with Android Keystore-backed AES-GCM.
+- Additional sources can be configured locally or loaded from the public manifest; users can also add their own movie links.
 
-The native application uses a separate application ID (`io.github.majusss.purevideo.nativeclient`) so it can be installed beside the existing PureVideo app while it is being developed.
+Provider sites can change their markup or access requirements, so catalog and playback availability may vary by source.
 
-## Build
+## Build and test
 
-Open this directory (`native-android`) in Android Studio and let Gradle sync. Use an Android TV emulator for the TV layout or a phone emulator for the phone layout. The project compiles against Android API 36, targets API 35, and supports Android 7.0 / API 24 and newer.
+Use JDK 17 and Android SDK 36 (including build-tools 36.0.0). From this directory run:
+
+```bash
+./gradlew testDebugUnitTest assembleDebug
+```
+
+The `Build PureVideo Native Android` GitHub Actions workflow runs the debug unit-test task and builds the preview APK. The project targets API 35 and supports Android 7.0 / API 24 and newer.

@@ -11,8 +11,10 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** Public WordPress catalog adapter for Bajeczki.org. */
-class BajeczkiRepository {
-    suspend fun loadHome(): List<MediaItem> = withContext(Dispatchers.IO) {
+class BajeczkiRepository : NativeCatalogSource {
+    override val providerId: String = "bajeczki"
+
+    override suspend fun loadHome(): List<MediaItem> = withContext(Dispatchers.IO) {
         val movies = runCatching {
             requestArray("/posts?categories=$MOVIES_CATEGORY&per_page=35&_embed=1")
         }.getOrNull()
@@ -59,6 +61,7 @@ class BajeczkiRepository {
                         category = "Dla dzieci · Seriale",
                         isSeries = true,
                         provider = "Bajeczki.org",
+                        providerId = "bajeczki",
                     )
                     result[item.id] = item
                     break
@@ -87,6 +90,7 @@ class BajeczkiRepository {
                     category = "Familijne",
                     isSeries = false,
                     provider = "Bajeczki.org",
+                        providerId = "bajeczki",
                 )
                 result[item.id] = item
             }
@@ -94,7 +98,72 @@ class BajeczkiRepository {
         result.values.toList()
     }
 
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    override suspend fun loadDetails(source: MediaSourceRef): ProviderDetails = withContext(Dispatchers.IO) {
+        val parts = source.detailUrl.split('/').filter(String::isNotBlank)
+        val isSeries = parts.getOrNull(1) == "series"
+        val id = parts.lastOrNull()?.toIntOrNull()
+            ?: throw IllegalArgumentException("Nieprawidłowy adres Bajeczki.org.")
+
+        if (!isSeries) {
+            val post = requestObject("/posts/$id?_embed=1")
+            val rawTitle = rendered(post, "title")
+            val content = rendered(post, "content")
+            val title = cleanTitle(rawTitle).ifBlank { "Film" }
+            val excerpt = decodeHtml(rendered(post, "excerpt"))
+            return@withContext ProviderDetails(
+                source = source,
+                title = title,
+                description = excerpt,
+                posterUrl = featuredPoster(post).ifBlank { source.posterUrl },
+                isSeries = false,
+                links = extractLinks(content, languageFromTitle(rawTitle)),
+            )
+        }
+
+        val category = runCatching { requestObject("/categories/$id") }.getOrNull()
+        val posts = requestArray("/posts?categories=$id&per_page=100&orderby=date&order=asc&_embed=1")
+        val title = category?.let { decodeHtml(it.optString("name")) }.orEmpty().ifBlank { source.provider }
+        val description = category?.let { decodeHtml(it.optString("description")) }.orEmpty()
+        val episodes = mutableListOf<MediaEpisode>()
+        var poster = ""
+        var fallbackNumber = 1
+        for (index in 0 until posts.length()) {
+            val post = posts.optJSONObject(index) ?: continue
+            val rawTitle = rendered(post, "title")
+            val categories = post.optJSONArray("categories")?.toIntList().orEmpty()
+            if (isTrailer(rawTitle, categories)) continue
+            val content = rendered(post, "content")
+            val links = extractLinks(content, languageFromTitle(rawTitle))
+            if (links.isEmpty()) continue
+            if (poster.isBlank()) poster = featuredPoster(post)
+            val postId = post.optString("id").trim()
+            if (postId.isBlank()) continue
+            val episodeTitle = decodeHtml(rawTitle).ifBlank { "Odcinek $fallbackNumber" }
+            val number = parseEpisodeNumber(episodeTitle, fallbackNumber)
+            episodes += MediaEpisode(number, episodeTitle, "/bajeczki/post/$postId", links)
+            fallbackNumber++
+        }
+        ProviderDetails(
+            source = source,
+            title = title,
+            description = description,
+            posterUrl = poster.ifBlank { source.posterUrl },
+            isSeries = true,
+            seasons = if (episodes.isEmpty()) emptyList() else listOf(
+                MediaSeason(1, episodes.sortedBy { it.number }),
+            ),
+        )
+    }
+
+    override suspend fun loadEpisodeLinks(source: MediaSourceRef, episode: MediaEpisode): List<StreamLink> =
+        withContext(Dispatchers.IO) {
+            if (episode.links.isNotEmpty()) return@withContext episode.links
+            val postId = episode.url.substringAfterLast('/').toIntOrNull() ?: return@withContext emptyList()
+            val post = requestObject("/posts/$postId")
+            extractLinks(rendered(post, "content"), languageFromTitle(rendered(post, "title")))
+        }
+
+    override suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val normalizedQuery = normalize(query)
         if (normalizedQuery.isBlank()) return@withContext emptyList()
         val encodedQuery = java.net.URLEncoder.encode(query.trim(), Charsets.UTF_8.name())
@@ -120,10 +189,79 @@ class BajeczkiRepository {
                         category = "Familijne",
                         isSeries = false,
                         provider = "Bajeczki.org",
+                        providerId = "bajeczki",
                     ),
                 )
             }
         }
+    }
+
+    private fun requestObject(path: String): JSONObject {
+        val connection = URL("$API_BASE$path").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Referer", "https://bajeczki.org/")
+            connection.setRequestProperty("Accept", "application/json")
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("Bajeczki API returned HTTP $status")
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun extractLinks(content: String, language: String): List<StreamLink> {
+        if (content.isBlank()) return emptyList()
+        val document = org.jsoup.Jsoup.parseBodyFragment(content, "https://bajeczki.org/")
+        val candidates = buildList {
+            document.select("iframe, source, video[src]").forEach { element ->
+                val raw = element.attr("src").ifBlank { element.attr("data-src") }
+                if (raw.isNotBlank()) add(raw)
+            }
+        }.ifEmpty {
+            Regex("""https?://(?:ebd\.cda\.pl|goodstream\.vip|voe\.sx|dood\.[^\s"'<>]+|lulustream\.[^\s"'<>]+|vidmoly\.[^\s"'<>]+|streamtape\.[^\s"'<>]+|mixdrop\.[^\s"'<>]+)[^\s"'<>]*""", RegexOption.IGNORE_CASE)
+                .findAll(content).map { it.value }.toList()
+        }
+        val seen = mutableSetOf<String>()
+        return candidates.mapNotNull { raw ->
+            val url = NativeHttp.resolveUrl("https://bajeczki.org/", raw)
+            val lower = url.lowercase(Locale.ROOT)
+            if (!url.startsWith("http") || lower.contains("youtube.com") || lower.contains("youtu.be") ||
+                lower.contains("doubleclick") || lower.contains("bajeczki.org") ||
+                listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".js", ".css").any { lower.endsWith(it) } ||
+                !seen.add(url)
+            ) return@mapNotNull null
+            StreamLink(
+                id = "bajeczki:${url.hashCode()}",
+                url = url,
+                host = NativeHttp.hostOf(url),
+                language = language,
+                quality = "HD",
+                headers = mapOf("Referer" to "https://bajeczki.org/"),
+                webFallback = true,
+            )
+        }
+    }
+
+    private fun languageFromTitle(raw: String): String {
+        val lower = raw.lowercase(Locale.ROOT)
+        return when {
+            "dubbing" in lower -> "Dubbing PL"
+            "lektor" in lower -> "Lektor PL"
+            "napisy" in lower || "plsub" in lower -> "Napisy PL"
+            else -> "PL"
+        }
+    }
+
+    private fun parseEpisodeNumber(title: String, fallback: Int): Int {
+        val seasonEpisode = Regex("""S\d+E(\d+)""", RegexOption.IGNORE_CASE).find(title)
+        val episode = Regex("""(?:^|\s)(?:E|Odcinek|Odc\.?)\s*0*(\d+)""", RegexOption.IGNORE_CASE).find(title)
+        return (seasonEpisode?.groupValues?.getOrNull(1) ?: episode?.groupValues?.getOrNull(1))?.toIntOrNull() ?: fallback
     }
 
     private fun requestArray(path: String): JSONArray {

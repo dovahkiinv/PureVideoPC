@@ -23,12 +23,9 @@ import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,9 +57,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.majusss.purevideo.nativeclient.data.AccountStore
+import io.github.majusss.purevideo.nativeclient.data.CustomSourceStore
 import io.github.majusss.purevideo.nativeclient.data.LocalLibraryStore
-import io.github.majusss.purevideo.nativeclient.data.NativeCatalogRepository
+import io.github.majusss.purevideo.nativeclient.data.MediaEpisode
 import io.github.majusss.purevideo.nativeclient.data.MediaItem
+import io.github.majusss.purevideo.nativeclient.data.NativeCatalogRepository
+import io.github.majusss.purevideo.nativeclient.data.NativeSyncService
+import io.github.majusss.purevideo.nativeclient.data.SecureValueStore
+import io.github.majusss.purevideo.nativeclient.data.StreamLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,23 +93,65 @@ private val destinations = listOf(
 
 @Composable
 fun PureVideoNativeApp(isTelevision: Boolean) {
-    val context = LocalContext.current
-    val repository = remember { NativeCatalogRepository() }
-    val library = remember { LocalLibraryStore(context.applicationContext) }
+    val context = LocalContext.current.applicationContext
+    val library = remember { LocalLibraryStore(context) }
+    val accountStore = remember { AccountStore(context) }
+    val customSourceStore = remember { CustomSourceStore(context) }
+    val secureStore = remember { SecureValueStore(context) }
+    val repository = remember(accountStore, customSourceStore) {
+        NativeCatalogRepository(accountStore, customSourceStore)
+    }
+    val syncService = remember(secureStore, library) { NativeSyncService(secureStore, library) }
     val scope = rememberCoroutineScope()
 
     var selectedId by rememberSaveable { mutableStateOf("home") }
+    var activeProfileId by rememberSaveable { mutableStateOf(library.activeProfileId()) }
+    var profiles by remember { mutableStateOf(library.profiles()) }
     var homeItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var searchItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var watchlist by remember { mutableStateOf(library.loadWatchlist()) }
-    var history by remember { mutableStateOf(library.loadHistory()) }
+    var watchlist by remember { mutableStateOf(library.loadWatchlist(activeProfileId)) }
+    var history by remember { mutableStateOf(library.loadHistory(activeProfileId)) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedItem by remember { mutableStateOf<MediaItem?>(null) }
+    var playback by remember { mutableStateOf<PlaybackSelection?>(null) }
+    var syncState by remember { mutableStateOf(syncService.state()) }
     var isLoadingHome by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var refreshToken by remember { mutableStateOf(0) }
+
+    fun refreshLibraryState() {
+        profiles = library.profiles()
+        activeProfileId = library.activeProfileId()
+        watchlist = library.loadWatchlist(activeProfileId)
+        history = library.loadHistory(activeProfileId)
+    }
+
+    fun syncLibrary() {
+        if (!syncService.state().isSignedIn) return
+        scope.launch {
+            syncService.syncNow()
+            syncState = syncService.state()
+            refreshLibraryState()
+        }
+    }
+
+    LaunchedEffect(syncService) {
+        syncService.restoreAndSync()
+        syncState = syncService.state()
+        refreshLibraryState()
+    }
+
+    LaunchedEffect(syncService, syncState.isSignedIn) {
+        if (!syncState.isSignedIn) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(120_000L)
+            syncService.syncNow()
+            syncState = syncService.state()
+            refreshLibraryState()
+        }
+    }
 
     LaunchedEffect(refreshToken) {
         isLoadingHome = true
@@ -121,7 +166,6 @@ fun PureVideoNativeApp(isTelevision: Boolean) {
     }
 
     val selectedDestination = destinations.firstOrNull { it.id == selectedId } ?: destinations.first()
-
     val onSearch = {
         val query = searchQuery.trim()
         if (query.isNotEmpty()) {
@@ -140,10 +184,40 @@ fun PureVideoNativeApp(isTelevision: Boolean) {
     }
 
     val onToggleWatchlist: (MediaItem) -> Unit = { item ->
-        watchlist = library.toggleWatchlist(item)
+        watchlist = library.toggleWatchlist(item, activeProfileId)
+        syncLibrary()
     }
     val onMarkWatched: (MediaItem) -> Unit = { item ->
-        history = library.markWatched(item)
+        history = library.markWatched(item, activeProfileId)
+        syncLibrary()
+    }
+    val onToggleFollow: (MediaItem) -> Unit = { item ->
+        library.toggleFollowedSeries(item, activeProfileId)
+        syncLibrary()
+    }
+    val settingsContent: @Composable () -> Unit = {
+        NativeSettingsPage(
+            profiles = profiles,
+            activeProfileId = activeProfileId,
+            syncService = syncService,
+            syncState = syncState,
+            accountStore = accountStore,
+            customSourceStore = customSourceStore,
+            onSelectProfile = { profileId ->
+                library.setActiveProfile(profileId)
+                refreshLibraryState()
+            },
+            onRenameProfile = { profileId, name ->
+                library.setProfileName(profileId, name)
+                refreshLibraryState()
+                syncLibrary()
+            },
+            onSyncStateChanged = { syncState = it },
+            onLibraryChanged = {
+                refreshLibraryState()
+                refreshToken++
+            },
+        )
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = pageBackground) {
@@ -167,6 +241,7 @@ fun PureVideoNativeApp(isTelevision: Boolean) {
                     searchError = searchError,
                     onRefresh = { refreshToken++ },
                     onMovieSelected = { selectedItem = it },
+                    settingsContent = settingsContent,
                 )
             }
         } else {
@@ -189,21 +264,54 @@ fun PureVideoNativeApp(isTelevision: Boolean) {
                     searchError = searchError,
                     onRefresh = { refreshToken++ },
                     onMovieSelected = { selectedItem = it },
+                    settingsContent = settingsContent,
                 )
             }
         }
 
         selectedItem?.let { item ->
-            MovieDetailsDialog(
+            NativeMediaDetailsDialog(
                 item = item,
-                isInWatchlist = watchlist.any { it.id == item.id },
-                onToggleWatchlist = { onToggleWatchlist(item) },
-                onMarkWatched = { onMarkWatched(item) },
+                repository = repository,
+                isInWatchlist = library.isInWatchlist(item, activeProfileId),
+                isFollowingSeries = library.isFollowingSeries(item, activeProfileId),
+                onToggleWatchlist = { onToggleWatchlist(item); refreshLibraryState() },
+                onToggleFollow = { onToggleFollow(item); refreshLibraryState() },
+                onMarkWatched = { onMarkWatched(item); refreshLibraryState() },
+                onPlay = { media, sourceId, episode, seasonNumber, link ->
+                    playback = PlaybackSelection(media, sourceId, episode, seasonNumber, link)
+                    selectedItem = null
+                },
                 onDismiss = { selectedItem = null },
+            )
+        }
+
+        playback?.let { selection ->
+            NativePlaybackDialog(
+                item = selection.item,
+                link = selection.link,
+                episode = selection.episode,
+                seasonNumber = selection.seasonNumber,
+                sourceId = selection.sourceId,
+                profileId = activeProfileId,
+                library = library,
+                onClose = {
+                    playback = null
+                    refreshLibraryState()
+                    syncLibrary()
+                },
             )
         }
     }
 }
+
+private data class PlaybackSelection(
+    val item: MediaItem,
+    val sourceId: String,
+    val episode: MediaEpisode?,
+    val seasonNumber: Int?,
+    val link: StreamLink,
+)
 
 @Composable
 private fun TelevisionLayout(
@@ -297,6 +405,7 @@ private fun AppPage(
     searchError: String?,
     onRefresh: () -> Unit,
     onMovieSelected: (MediaItem) -> Unit,
+    settingsContent: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         when (destinationId) {
@@ -348,8 +457,8 @@ private fun AppPage(
                 else MediaGrid(history, onMovieSelected)
             }
             else -> {
-                PageHeading("Ustawienia", "Natywna wersja PureVideo")
-                SettingsPage()
+                PageHeading("Ustawienia", "Profile, synchronizacja, konta i źródła")
+                Box(modifier = Modifier.weight(1f)) { settingsContent() }
             }
         }
     }
@@ -512,68 +621,4 @@ private fun ErrorState(message: String, onRetry: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Button(onClick = onRetry) { Text("Spróbuj ponownie") }
     }
-}
-
-@Composable
-private fun SettingsPage() {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(color = panelBackground, shape = RoundedCornerShape(14.dp)) {
-            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                Text("Źródła dostępne w tym etapie", color = Color.White, fontSize = 18.sp)
-                Text("Docchi.pl · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 8.dp))
-                Text("Bajeczki.org · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 4.dp))
-                Text("Obejrzyj.to · katalog gościnny", color = accentColor, modifier = Modifier.padding(top = 4.dp))
-                Text(
-                    "Pozostałe źródła, logowanie i synchronizacja są w trakcie przenoszenia z Fluttera.",
-                    color = Color(0xFFB9C0CE),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-        }
-        Text(
-            "Lista do obejrzenia i historia są na razie zapisywane lokalnie na tym urządzeniu.",
-            color = Color(0xFFB9C0CE),
-        )
-    }
-}
-
-@Composable
-private fun MovieDetailsDialog(
-    item: MediaItem,
-    isInWatchlist: Boolean,
-    onToggleWatchlist: () -> Unit,
-    onMarkWatched: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(item.title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    buildString {
-                        append(item.provider)
-                        if (item.category.isNotBlank()) append(" · ").append(item.category)
-                        item.year?.let { append(" · ").append(it) }
-                    },
-                    color = Color(0xFFB9C0CE),
-                )
-                Text(if (item.isSeries) "Serial" else "Film", color = accentColor)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onToggleWatchlist) {
-                Text(if (isInWatchlist) "Usuń z listy" else "Dodaj do mojej listy")
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(onClick = onMarkWatched) { Text("Obejrzane") }
-                TextButton(onClick = onDismiss) { Text("Zamknij") }
-            }
-        },
-    )
 }

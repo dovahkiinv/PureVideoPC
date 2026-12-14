@@ -15,8 +15,10 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** Public/guest catalog adapter. Account cookies will be added in the account-migration stage. */
-class ObejrzyjtoRepository {
-    suspend fun loadHome(): List<MediaItem> = coroutineScope {
+class ObejrzyjtoRepository(private val accounts: AccountStore? = null) : NativeCatalogSource {
+    override val providerId: String = "obejrzyjto"
+
+    override suspend fun loadHome(): List<MediaItem> = coroutineScope {
         val requests = listOf(
             "/" to null,
             "/genre/animacja" to "Bajki dla dzieci",
@@ -46,7 +48,7 @@ class ObejrzyjtoRepository {
         items
     }
 
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    override suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
         val encoded = URLEncoder.encode(trimmed, Charsets.UTF_8.name()).replace("+", "%20")
@@ -79,6 +81,7 @@ class ObejrzyjtoRepository {
                         category = if (isSeries) "Seriale" else "Filmy",
                         isSeries = isSeries,
                         provider = "Obejrzyj.to",
+                        providerId = "obejrzyjto",
                     ),
                 )
             }
@@ -167,7 +170,137 @@ class ObejrzyjtoRepository {
             category = categories.joinToString(" · ").ifBlank { if (isSeries) "Seriale" else "Filmy" },
             isSeries = isSeries,
             provider = "Obejrzyj.to",
+                        providerId = "obejrzyjto",
         )
+    }
+
+    override suspend fun loadDetails(source: MediaSourceRef): ProviderDetails = withContext(Dispatchers.IO) {
+        val bootstrap = requestBootstrap(source.detailUrl)
+            ?: throw IllegalStateException("Obejrzyj.to nie udostępniło danych tytułu.")
+        val loaders = bootstrap.optJSONObject("loaders")
+        val page = loaders?.optJSONObject("watchPage")
+            ?: loaders?.optJSONObject("titlePage")
+            ?: throw IllegalStateException("Brak szczegółów tytułu Obejrzyj.to.")
+        val details = page.optJSONObject("title") ?: page
+        val title = details.optString("name").trim().ifBlank { source.provider }
+        val description = Html.fromHtml(
+            details.optString("description"),
+            Html.FROM_HTML_MODE_LEGACY,
+        ).toString().trim()
+        val poster = normalizePoster(details.optString("poster")).ifBlank { source.posterUrl }
+        val isSeries = details.optBoolean("is_series", source.isSeries)
+        val videoObjects = collectVideos(page, details)
+        val links = toStreamLinks(videoObjects)
+
+        if (!isSeries) {
+            return@withContext ProviderDetails(
+                source = source,
+                title = title,
+                description = description,
+                posterUrl = poster,
+                isSeries = false,
+                links = links,
+            )
+        }
+
+        val titleId = details.optString("id").toLongOrNull()
+            ?: source.id.substringAfter(':').toLongOrNull()
+            ?: throw IllegalStateException("Brak ID serialu Obejrzyj.to.")
+        val seasonPayload = runCatching { requestJson("/api/v1/titles/$titleId/seasons") }.getOrNull()
+        val seasonArray = seasonPayload?.optJSONObject("pagination")?.optJSONArray("data")
+            ?: seasonPayload?.optJSONArray("data")
+        val seasonCount = seasonArray?.length() ?: details.optInt("seasons_count", 0)
+        val slug = slugify(title)
+        val seasons = mutableListOf<MediaSeason>()
+        for (seasonIndex in 1..seasonCount.coerceAtMost(50)) {
+            val endpoint = "/api/v1/titles/$titleId/seasons/$seasonIndex/episodes" +
+                "?perPage=999&excludeDescription=true&query=&orderBy=episode_number&orderDir=asc&page=1"
+            val episodePayload = runCatching { requestJson(endpoint) }.getOrNull() ?: continue
+            val episodesJson = episodePayload.optJSONObject("pagination")?.optJSONArray("data")
+                ?: episodePayload.optJSONArray("data") ?: continue
+            val episodes = mutableListOf<MediaEpisode>()
+            for (index in 0 until episodesJson.length()) {
+                val entry = episodesJson.optJSONObject(index) ?: continue
+                val episodeTitle = entry.optString("name").trim()
+                if (episodeTitle.isBlank()) continue
+                val number = entry.optInt("episode_number", index + 1).coerceAtLeast(1)
+                episodes += MediaEpisode(
+                    number = number,
+                    title = episodeTitle,
+                    url = "/titles/$titleId/$slug/season/$seasonIndex/episode/$number",
+                )
+            }
+            if (episodes.isNotEmpty()) seasons += MediaSeason(seasonIndex, episodes.sortedBy { it.number })
+        }
+        ProviderDetails(
+            source = source,
+            title = title,
+            description = description,
+            posterUrl = poster,
+            isSeries = true,
+            seasons = seasons,
+            links = links,
+        )
+    }
+
+    override suspend fun loadEpisodeLinks(source: MediaSourceRef, episode: MediaEpisode): List<StreamLink> =
+        withContext(Dispatchers.IO) {
+            if (episode.links.isNotEmpty()) return@withContext episode.links
+            val bootstrap = requestBootstrap(episode.url) ?: return@withContext emptyList()
+            val loaders = bootstrap.optJSONObject("loaders")
+            val page = loaders?.optJSONObject("episodePage")
+                ?: loaders?.optJSONObject("watchPage") ?: return@withContext emptyList()
+            val details = page.optJSONObject("episode") ?: page
+            toStreamLinks(collectVideos(page, details))
+        }
+
+    private fun collectVideos(page: JSONObject, details: JSONObject): List<JSONObject> {
+        val seen = mutableSetOf<String>()
+        return buildList {
+            fun addVideo(video: JSONObject?) {
+                if (video == null) return
+                val key = video.optString("id") + "|" + video.optString("src")
+                if (seen.add(key)) add(video)
+            }
+            fun addArray(array: JSONArray?) {
+                if (array == null) return
+                for (index in 0 until array.length()) addVideo(array.optJSONObject(index))
+            }
+            addArray(page.optJSONObject("episode")?.optJSONArray("videos"))
+            addVideo(page.optJSONObject("video"))
+            addArray(page.optJSONArray("alternative_videos"))
+            addArray(details.optJSONArray("videos"))
+        }
+    }
+
+    private fun toStreamLinks(videos: List<JSONObject>): List<StreamLink> {
+        val seen = mutableSetOf<String>()
+        return videos.mapNotNull { video ->
+            if (isTrailer(video)) return@mapNotNull null
+            val url = video.optString("src").trim().substringBefore("?autoplay=1")
+            if (!url.startsWith("http") || !seen.add(url)) return@mapNotNull null
+            val languageType = video.optString("language_type").lowercase(Locale.ROOT)
+            val language = when {
+                "lektor" in languageType && "napisy" in languageType -> "Lektor/Napisy"
+                "lektor" in languageType -> "Lektor PL"
+                "dubbing" in languageType -> "Dubbing PL"
+                "napisy" in languageType -> "Napisy PL"
+                video.optString("language").isNotBlank() -> video.optString("language").uppercase(Locale.ROOT)
+                else -> "PL"
+            }
+            val direct = url.substringBefore('?').lowercase(Locale.ROOT).let {
+                it.endsWith(".m3u8") || it.endsWith(".mp4") || it.endsWith(".webm")
+            }
+            StreamLink(
+                id = "obejrzyjto:${video.optString("id", url.hashCode().toString())}",
+                url = url,
+                host = NativeHttp.hostOf(url),
+                language = language,
+                quality = video.optString("quality").ifBlank { "HD" }.uppercase(Locale.ROOT),
+                headers = mapOf("Referer" to "$BASE_URL/"),
+                webFallback = !direct,
+            )
+        }
     }
 
     private fun requestBootstrap(path: String): JSONObject? = parseBootstrap(requestText(path))
@@ -185,6 +318,7 @@ class ObejrzyjtoRepository {
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("User-Agent", USER_AGENT)
             connection.setRequestProperty("Referer", "$BASE_URL/")
+            accounts?.cookieHeader(providerId)?.let { connection.setRequestProperty("Cookie", it) }
             connection.setRequestProperty("Accept", accept)
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream

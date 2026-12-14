@@ -10,11 +10,12 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** First live source adapter; the other Flutter providers will be migrated next. */
-class DocchiRepository {
+class DocchiRepository : NativeCatalogSource {
+    override val providerId: String = "docchi"
     private var catalogCache: List<MediaItem> = emptyList()
     private var catalogFetchedAtMs: Long = 0L
 
-    suspend fun loadHome(): List<MediaItem> = withContext(Dispatchers.IO) {
+    override suspend fun loadHome(): List<MediaItem> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, MediaItem>()
 
         runCatching { requestArray("/episodes/latest") }
@@ -56,7 +57,7 @@ class DocchiRepository {
         result.values.toList()
     }
 
-    suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
+    override suspend fun search(query: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val tokens = normalize(query).split(' ').filter(String::isNotBlank)
         if (tokens.isEmpty()) return@withContext emptyList()
 
@@ -116,6 +117,131 @@ class DocchiRepository {
         catalogCache = catalog
         catalogFetchedAtMs = now
         return catalog
+    }
+
+    override suspend fun loadDetails(source: MediaSourceRef): ProviderDetails = withContext(Dispatchers.IO) {
+        val slug = source.detailUrl.substringAfterLast('/').trim()
+        if (slug.isBlank()) throw IllegalArgumentException("Brak identyfikatora tytułu Docchi.")
+        val seriesData = runCatching { requestObject("/series/find/$slug") }.getOrNull()
+        val countData = runCatching { requestArray("/episodes/count/$slug") }.getOrNull()
+        val title = seriesData?.let(::displayTitle).orEmpty().ifBlank { source.provider }
+        val description = seriesData?.optString("description").orEmpty().trim()
+        val poster = normalizeCover(seriesData?.optString("cover").orEmpty()).ifBlank { source.posterUrl }
+        val seriesType = seriesData?.optString("series_type").orEmpty().uppercase(Locale.ROOT)
+        val totalEpisodes = seriesData?.optString("episodes")?.toIntOrNull() ?: 0
+        val availableEpisodes = linkedSetOf<Int>()
+        if (countData != null) {
+            for (index in 0 until countData.length()) {
+                val value = countData.optJSONObject(index)?.optString("anime_episode_number")?.toIntOrNull()
+                if (value != null && value > 0) availableEpisodes += value
+            }
+        }
+        if (availableEpisodes.isEmpty() && totalEpisodes > 0) {
+            (1..totalEpisodes.coerceAtMost(500)).forEach { availableEpisodes.add(it) }
+        }
+        if (availableEpisodes.isEmpty()) availableEpisodes += 1
+
+        val treatAsMovie = (source.detailUrl.contains("/docchi/movie/") || seriesType == "MOVIE") &&
+            availableEpisodes.size <= 1
+        if (treatAsMovie) {
+            val episode = availableEpisodes.first()
+            val links = runCatching { parseEpisodePlayers(requestArray("/episodes/find/$slug/$episode")) }
+                .getOrDefault(emptyList())
+            ProviderDetails(
+                source = source,
+                title = title,
+                description = description,
+                posterUrl = poster,
+                isSeries = false,
+                links = links,
+            )
+        } else {
+            val episodes = availableEpisodes.sorted().map { number ->
+                MediaEpisode(
+                    number = number,
+                    title = "Odcinek $number",
+                    url = "/docchi/ep/$slug/$number",
+                )
+            }
+            ProviderDetails(
+                source = source,
+                title = title,
+                description = description,
+                posterUrl = poster,
+                isSeries = true,
+                seasons = listOf(MediaSeason(number = 1, episodes = episodes)),
+            )
+        }
+    }
+
+    override suspend fun loadEpisodeLinks(source: MediaSourceRef, episode: MediaEpisode): List<StreamLink> =
+        withContext(Dispatchers.IO) {
+            val parts = episode.url.split('/').filter(String::isNotBlank)
+            if (parts.size < 4) return@withContext episode.links
+            val slug = parts[parts.lastIndex - 1]
+            val number = parts.last()
+            parseEpisodePlayers(requestArray("/episodes/find/$slug/$number"))
+        }
+
+    private fun parseEpisodePlayers(data: JSONArray): List<StreamLink> {
+        val entries = buildList<JSONObject> {
+            for (index in 0 until data.length()) data.optJSONObject(index)?.let { add(it) }
+        }.sortedBy { hostingPriority(it.optString("player_hosting")) }
+        val seen = mutableSetOf<String>()
+        return entries.mapNotNull { entry ->
+            val url = entry.optString("player").trim()
+            if (!url.startsWith("http") || !seen.add(url)) return@mapNotNull null
+            val hosting = entry.optString("player_hosting").trim()
+            val lower = hosting.lowercase(Locale.ROOT)
+            if (listOf("mega", "google drive", "gdrive", "lycoris").any { lower.contains(it) }) return@mapNotNull null
+            val translator = entry.optString("translator_title").trim()
+            val label = if (translator.isNotBlank() && hosting.isNotBlank()) {
+                "Napisy PL · $translator ($hosting)"
+            } else if (hosting.isNotBlank()) "Napisy PL ($hosting)" else "Napisy PL"
+            StreamLink(
+                id = "docchi:${url.hashCode()}",
+                url = url,
+                host = hosting.ifBlank { NativeHttp.hostOf(url) },
+                language = label,
+                quality = "HD",
+                webFallback = true,
+            )
+        }
+    }
+
+    private fun hostingPriority(hosting: String): Int {
+        val host = hosting.lowercase(Locale.ROOT)
+        return when {
+            "cda" in host -> 0
+            "byse" in host || "filemoon" in host -> 1
+            "vidara" in host -> 2
+            "lulustream" in host || "luluvdo" in host -> 3
+            "earnvids" in host || "vidhide" in host || "filelions" in host -> 4
+            "dood" in host || "playmogo" in host -> 5
+            "mp4upload" in host -> 6
+            "vidmoly" in host -> 8
+            else -> 15
+        }
+    }
+
+    private fun requestObject(path: String): JSONObject {
+        val connection = URL("$API_BASE$path").openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            connection.setRequestProperty("Referer", "https://docchi.pl/")
+            connection.setRequestProperty("Origin", "https://docchi.pl")
+            connection.setRequestProperty("Accept", "application/json")
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IllegalStateException("Docchi API returned HTTP $status")
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun requestArray(path: String): JSONArray {
