@@ -63,7 +63,7 @@ class DocchiRepository {
         loadCatalogOnIo()
             .mapNotNull { item ->
                 val normalizedTitle = normalize(item.title)
-                if (!tokens.all(normalizedTitle::contains)) return@mapNotNull null
+                if (!tokens.all { token -> normalizedTitle.contains(token) }) return@mapNotNull null
                 val score = when {
                     normalizedTitle == normalize(query) -> 100_000
                     normalizedTitle.startsWith(normalize(query)) -> 20_000

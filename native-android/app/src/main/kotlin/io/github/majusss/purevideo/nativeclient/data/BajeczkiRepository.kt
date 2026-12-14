@@ -183,7 +183,7 @@ class BajeczkiRepository {
     private fun isTrailer(title: String, categories: List<Int>): Boolean {
         if (categories.any { it == TRAILER_CATEGORY || it == ARTICLE_CATEGORY }) return true
         val lower = title.lowercase(Locale.ROOT)
-        return listOf("zwiastun", "trailer", "zapowied", "teaser", "wraca!!!").any(lower::contains)
+        return listOf("zwiastun", "trailer", "zapowied", "teaser", "wraca!!!").any { lower.contains(it) }
     }
 
     private fun normalize(raw: String): String = Normalizer

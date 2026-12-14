@@ -525,6 +525,7 @@ private fun SettingsPage() {
                 Text("Źródła dostępne w tym etapie", color = Color.White, fontSize = 18.sp)
                 Text("Docchi.pl · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 8.dp))
                 Text("Bajeczki.org · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 4.dp))
+                Text("Obejrzyj.to · katalog gościnny", color = accentColor, modifier = Modifier.padding(top = 4.dp))
                 Text(
                     "Pozostałe źródła, logowanie i synchronizacja są w trakcie przenoszenia z Fluttera.",
                     color = Color(0xFFB9C0CE),
