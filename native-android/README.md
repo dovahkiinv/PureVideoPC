@@ -6,7 +6,7 @@ The current `0.1.0` preview is an early functional slice:
 
 - Android TV uses a left navigation column and focusable movie cards for remote/D-pad navigation.
 - Phones use a bottom navigation bar and an adaptive movie grid.
-- The home and search screens read public catalog data from Docchi.pl.
+- The home and search screens read public catalog data from Docchi.pl and Bajeczki.org.
 - Watchlist and watched history are saved locally on the device.
 - Login, other providers, cross-device synchronization, details, and playback are still being migrated.
 

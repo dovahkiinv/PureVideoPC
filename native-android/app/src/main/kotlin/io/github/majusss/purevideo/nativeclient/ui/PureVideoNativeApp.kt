@@ -60,8 +60,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.majusss.purevideo.nativeclient.data.DocchiRepository
 import io.github.majusss.purevideo.nativeclient.data.LocalLibraryStore
+import io.github.majusss.purevideo.nativeclient.data.NativeCatalogRepository
 import io.github.majusss.purevideo.nativeclient.data.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,7 +91,7 @@ private val destinations = listOf(
 @Composable
 fun PureVideoNativeApp(isTelevision: Boolean) {
     val context = LocalContext.current
-    val repository = remember { DocchiRepository() }
+    val repository = remember { NativeCatalogRepository() }
     val library = remember { LocalLibraryStore(context.applicationContext) }
     val scope = rememberCoroutineScope()
 
@@ -301,7 +301,7 @@ private fun AppPage(
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         when (destinationId) {
             "home" -> {
-                PageHeading("Główna", "Najnowsze anime z Docchi.pl", onRefresh)
+                PageHeading("Główna", "Nowości z dostępnych źródeł", onRefresh)
                 when {
                     isLoadingHome && homeItems.isEmpty() -> LoadingState()
                     homeError != null && homeItems.isEmpty() -> ErrorState(homeError, onRefresh)
@@ -310,7 +310,7 @@ private fun AppPage(
                 }
             }
             "search" -> {
-                PageHeading("Szukaj", "Wyszukiwanie w katalogu Docchi.pl")
+                PageHeading("Szukaj", "Wyszukiwanie w dostępnych źródłach")
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -522,8 +522,9 @@ private fun SettingsPage() {
     ) {
         Surface(color = panelBackground, shape = RoundedCornerShape(14.dp)) {
             Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                Text("Źródło dostępne w tym etapie", color = Color.White, fontSize = 18.sp)
+                Text("Źródła dostępne w tym etapie", color = Color.White, fontSize = 18.sp)
                 Text("Docchi.pl · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 8.dp))
+                Text("Bajeczki.org · katalog publiczny", color = accentColor, modifier = Modifier.padding(top = 4.dp))
                 Text(
                     "Pozostałe źródła, logowanie i synchronizacja są w trakcie przenoszenia z Fluttera.",
                     color = Color(0xFFB9C0CE),

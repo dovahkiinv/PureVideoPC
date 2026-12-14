@@ -10,6 +10,9 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:banner="@drawable/tv_banner"
         android:label="PureVideo Native Preview"
         android:supportsRtl="true"
         android:theme="@style/Theme.PureVideoNative"
