@@ -448,6 +448,9 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     _restartApplied = false;
     _lastAutoMarkedEpisode = null;
 
+    // Start platform audio-service setup while video sources are being loaded;
+    // it is awaited again just before playback starts if the setup is pending.
+    unawaited(_mediaService.init());
     await _initMediaKit();
     _attachCastListeners();
 
@@ -647,6 +650,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     _attachCastListeners();
 
     try {
+      await _mediaService.init();
       if (_audioSession == null) {
         _audioSession = await AudioSession.instance;
         await _audioSession!.configure(const AudioSessionConfiguration.music());

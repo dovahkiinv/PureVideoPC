@@ -28,10 +28,27 @@ class SettingsService {
   static const String _verifiedUrlsKey = 'verifiedUrlsJson_v1';
   static const String _uiStyleKey = 'uiStyle'; // 'netflix' or 'original'
   static const String _appIconKey = 'appIcon'; // 'default' or 'netflix'
+  static const List<String> appearanceSettingsKeys = [
+    _uiStyleKey,
+    _isDarkModeKey,
+    _isSystemBrightnessKey,
+  ];
 
   static const MethodChannel _iconChannel = MethodChannel('purevideo/app_icon');
 
   late final Box box;
+
+  /// Only these keys can affect the Home screen's profile-backed content.
+  /// Avoid rebuilding the full TV catalogue for unrelated preference writes.
+  List<String> get homeContentKeys => [
+        _uiStyleKey,
+        _activeWatchProfileKey,
+        for (var index = 1; index <= watchProfileCount; index++) ...[
+          _watchListKeyForProfile('$index'),
+          _watchProfileChangesKey('$index'),
+          _followedSeriesChangesKey('$index'),
+        ],
+      ];
 
   Future<void> init() async {
     try {
