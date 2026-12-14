@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -34,8 +35,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.majusss.purevideo.nativeclient.data.MediaDetails
@@ -47,12 +51,13 @@ import io.github.majusss.purevideo.nativeclient.data.ProviderDetails
 import io.github.majusss.purevideo.nativeclient.data.StreamLink
 import kotlinx.coroutines.launch
 
-private val detailsPanel = Color(0xFF151923)
-private val detailsAccent = Color(0xFFB79CFF)
+private val detailsPanel = Color(0xFF1A1A20)
+private val detailsAccent = Color(0xFFE50914)
 
 @Composable
 fun NativeMediaDetailsDialog(
     item: MediaItem,
+    isTelevision: Boolean,
     repository: NativeCatalogRepository,
     isInWatchlist: Boolean,
     isFollowingSeries: Boolean,
@@ -105,14 +110,21 @@ fun NativeMediaDetailsDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF090B10)) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF121212)) {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 14.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (isTelevision) 28.dp else 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(item.title, color = Color.White, fontSize = 24.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("P", color = detailsAccent, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                            Text("PUREVIDEO  ·  ${if (item.isSeries) "SERIAL" else "FILM"}", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                        }
+                        Text(item.title, color = Color.White, fontSize = if (isTelevision) 28.sp else 24.sp, fontWeight = FontWeight.Black, maxLines = 2)
                         Text(
                             buildString {
                                 append(item.provider)
@@ -126,12 +138,50 @@ fun NativeMediaDetailsDialog(
                     }
                     TextButton(onClick = onDismiss) { Text("Zamknij") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    NativeDetailPoster(item.posterUrl, item.title, Modifier.width(155.dp).height(225.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 24.dp else 14.dp)) {
+                    NativeDetailPoster(
+                        item.posterUrl,
+                        item.title,
+                        Modifier
+                            .width(if (isTelevision) 175.dp else 132.dp)
+                            .height(if (isTelevision) 262.dp else 198.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val firstProvider = details?.providers?.firstOrNull()
+                        val firstSeason = firstProvider?.seasons?.firstOrNull()
+                        val firstEpisode = firstSeason?.episodes?.firstOrNull()
+                        val firstLink = firstProvider?.let { provider ->
+                            provider.links.firstOrNull() ?: provider.source.detailUrl.takeIf { it.startsWith("http") }?.let { url ->
+                                StreamLink(
+                                    id = "page:${provider.source.id}",
+                                    url = url,
+                                    host = provider.source.provider,
+                                    quality = "Strona źródła",
+                                    webFallback = true,
+                                )
+                            }
+                        }
+                        Text("98% trafności   ·   HD", color = Color(0xFF46D369), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                val provider = firstProvider
+                                if (provider != null) {
+                                    if (provider.isSeries && firstSeason != null && firstEpisode != null) {
+                                        startEpisode(provider, firstSeason, firstEpisode)
+                                    } else if (firstLink != null) {
+                                        onPlay(item, provider.source.providerId, null, null, firstLink)
+                                    }
+                                }
+                            },
+                            enabled = firstProvider != null && (firstProvider.isSeries && firstEpisode != null || firstLink != null),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        ) {
+                            Text("▶  Odtwórz", fontWeight = FontWeight.Bold)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onToggleWatchlist) {
-                                Text(if (isInWatchlist) "Usuń z listy" else "Dodaj do listy")
+                                Text(if (isInWatchlist) "✓ Na liście" else "+ Moja lista")
                             }
                             Button(onClick = onMarkWatched) { Text("Obejrzane") }
                         }
@@ -142,7 +192,7 @@ fun NativeMediaDetailsDialog(
                         }
                         val description = details?.description.orEmpty()
                         if (description.isNotBlank()) {
-                            Text(description, color = Color(0xFFE0E3E9), fontSize = 14.sp)
+                            Text(description, color = Color(0xFFE0E3E9), fontSize = 14.sp, lineHeight = 20.sp, maxLines = if (isTelevision) 5 else 6, overflow = TextOverflow.Ellipsis)
                         }
                         if (isLoading) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

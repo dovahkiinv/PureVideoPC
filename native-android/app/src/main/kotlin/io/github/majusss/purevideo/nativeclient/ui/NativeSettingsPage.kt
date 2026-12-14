@@ -61,8 +61,8 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.UUID
 
-private val settingsPanel = Color(0xFF151923)
-private val settingsAccent = Color(0xFFB79CFF)
+private val settingsPanel = Color(0xFF1A1A20)
+private val settingsAccent = Color(0xFFE50914)
 
 @Composable
 fun NativeSettingsPage(

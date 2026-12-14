@@ -52,7 +52,7 @@ fun NativeProviderLoginDialog(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(max = 780.dp).padding(20.dp),
-            color = Color(0xFF151923),
+            color = Color(0xFF1A1A20),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

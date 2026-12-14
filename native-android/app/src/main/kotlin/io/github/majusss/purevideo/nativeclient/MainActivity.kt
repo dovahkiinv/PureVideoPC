@@ -12,7 +12,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 import io.github.majusss.purevideo.nativeclient.ui.PureVideoNativeApp
 
-private val accentColor = Color(0xFFB79CFF)
+private val accentColor = Color(0xFFE50914)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,9 +23,9 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = darkColorScheme(
                     primary = accentColor,
-                    secondary = Color(0xFF8F75D2),
-                    background = Color(0xFF090B10),
-                    surface = Color(0xFF151923),
+                    secondary = Color(0xFFB1060F),
+                    background = Color(0xFF121212),
+                    surface = Color(0xFF1A1A20),
                 ),
             ) {
                 PureVideoNativeApp(isTelevision = isTelevision)
