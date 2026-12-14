@@ -50,11 +50,9 @@ jobs:
           import sys
           from pathlib import Path
           lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          terms = ("FAILURE:", "What went wrong:", "Execution failed", "Could not ", "error:", "e: ", "Caused by:", "BUILD FAILED", "No matching variant")
-          selected = [line.strip() for line in lines if any(term.lower() in line.lower() for term in terms)]
-          if not selected:
-              selected = lines[-25:]
-          message = " | ".join(selected[-18:]).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          start = next((i for i, line in enumerate(lines) if "What went wrong:" in line), max(0, len(lines) - 80))
+          selected = [line.strip() for line in lines[start:start + 60] if line.strip()]
+          message = " | ".join(selected).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle unit-test diagnostics::{message}")
           PY
           fi
@@ -78,11 +76,9 @@ jobs:
           import sys
           from pathlib import Path
           lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          terms = ("FAILURE:", "What went wrong:", "Execution failed", "Could not ", "error:", "e: ", "Caused by:", "BUILD FAILED", "No matching variant")
-          selected = [line.strip() for line in lines if any(term.lower() in line.lower() for term in terms)]
-          if not selected:
-              selected = lines[-25:]
-          message = " | ".join(selected[-18:]).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          start = next((i for i, line in enumerate(lines) if "What went wrong:" in line), max(0, len(lines) - 80))
+          selected = [line.strip() for line in lines[start:start + 60] if line.strip()]
+          message = " | ".join(selected).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle APK-build diagnostics::{message}")
           PY
           fi
