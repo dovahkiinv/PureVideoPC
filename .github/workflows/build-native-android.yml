@@ -45,6 +45,14 @@ jobs:
             tail -n 100 "$RUNNER_TEMP/gradle-test.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              line="${line//$'\r'/'%0D'}"
+              line="${line//$'\n'/'%0A'}"
+              echo "::error title=Gradle unit-test log::$line"
+            done < <(tail -n 35 "$RUNNER_TEMP/gradle-test.log")
+          fi
           exit "$result"
 
       - name: Build debug APK
@@ -60,6 +68,14 @@ jobs:
             tail -n 100 "$RUNNER_TEMP/gradle-apk.log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r line; do
+              line="${line//'%'/'%25'}"
+              line="${line//$'\r'/'%0D'}"
+              line="${line//$'\n'/'%0A'}"
+              echo "::error title=Gradle APK-build log::$line"
+            done < <(tail -n 35 "$RUNNER_TEMP/gradle-apk.log")
+          fi
           exit "$result"
 
       - name: Upload native preview APK
