@@ -81,7 +81,7 @@ class _WatchlistSyncScreenState extends State<WatchlistSyncScreen> {
               textInputAction: TextInputAction.done,
               inputFormatters: [
                 FilteringTextInputFormatter.digitsOnly,
-                const LengthLimitingTextInputFormatter(6),
+                LengthLimitingTextInputFormatter(6),
               ],
               decoration: const InputDecoration(
                 labelText: 'Kod z ekranu TV/PC',
