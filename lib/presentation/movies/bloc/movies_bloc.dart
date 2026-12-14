@@ -63,6 +63,7 @@ class MoviesBloc extends Bloc<MoviesEvent, MoviesState> {
         if (sa[j].service != sb[j].service ||
             sa[j].url != sb[j].url ||
             sa[j].category != sb[j].category ||
+            sa[j].isSeries != sb[j].isSeries ||
             sa[j].imageUrl != sb[j].imageUrl) {
           return false;
         }
@@ -178,18 +179,28 @@ class MoviesBloc extends Bloc<MoviesEvent, MoviesState> {
               ..clear()
               ..addAll(filteredFresh);
             _settingsService.setCachedHomeMovies(_movies);
-            if (!unchanged) {
-              emit(MoviesLoaded(List<MovieModel>.from(_movies)));
+            loadErrors.sort();
+            if (!unchanged || loadErrors.isNotEmpty) {
+              emit(MoviesLoaded(
+                List<MovieModel>.from(_movies),
+                sourceFailures: List<String>.unmodifiable(loadErrors),
+              ));
             }
             return;
           }
         }
       }
 
+      loadErrors.sort();
       if (_movies.isEmpty) {
         emit(MoviesError(loadErrors.isNotEmpty
             ? 'Nie udało się załadować filmów:\n${loadErrors.join('\n')}'
             : 'Brak dostępnych filmów'));
+      } else if (loadErrors.isNotEmpty) {
+        emit(MoviesLoaded(
+          List<MovieModel>.from(_movies),
+          sourceFailures: List<String>.unmodifiable(loadErrors),
+        ));
       } else if (state is! MoviesLoaded) {
         emit(MoviesLoaded(List<MovieModel>.from(_movies)));
       }

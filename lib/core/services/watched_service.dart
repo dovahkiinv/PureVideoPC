@@ -6,6 +6,7 @@ import 'package:hive_flutter/adapters.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/data/models/watched_model.dart';
+import 'package:purevideo/data/models/watch_progress.dart';
 
 class WatchedService {
   late final Box<WatchedMovieModel> box;
@@ -178,22 +179,117 @@ class WatchedService {
         .toList();
   }
 
+  List<WatchProgressRecord> getProgressSnapshot() => getAll()
+      .map(WatchProgressRecord.fromWatched)
+      .where((record) => record.sources.isNotEmpty)
+      .toList(growable: false);
+
+  DateTime? _latestDate(Iterable<DateTime?> dates) {
+    DateTime? latest;
+    for (final date in dates) {
+      if (date != null && (latest == null || date.isAfter(latest))) {
+        latest = date;
+      }
+    }
+    return latest;
+  }
+
+  DateTime? _latestProgressTimestamp(WatchedMovieModel? watched) {
+    final episodes = watched?.episodes ?? const <WatchedSeasonEpisode>[];
+    return _latestDate([
+      watched?.watchedAt,
+      watched?.episodesResetAt,
+      for (final entry in episodes) entry.watchedEpisode.watchedAt,
+    ]);
+  }
+
+  DateTime _nextUpdatedAt(DateTime? previous) {
+    final now = DateTime.now();
+    if (previous == null || now.isAfter(previous)) return now;
+    return previous.add(const Duration(milliseconds: 1));
+  }
+
+  /// Applies already-merged remote progress in one local notification. Merge
+  /// with the latest local snapshot again immediately before writing so a
+  /// playback update arriving during the sync cannot be lost. Stream URLs and
+  /// authentication data are not part of the imported snapshot.
+  List<WatchProgressRecord>? applyProgressSnapshot(
+    List<WatchProgressRecord> records,
+  ) {
+    try {
+      final appliedRecords = const WatchProgressMerger().merge(
+        getProgressSnapshot(),
+        records,
+      );
+      for (final record in appliedRecords) {
+        final watched = record.toWatchedMovieModel();
+        final key = getKeyByMovie(watched.movie);
+        if (key == null) {
+          box.add(watched);
+        } else {
+          box.put(key, watched);
+        }
+      }
+      _rebuildCache();
+      _notifyListeners();
+      return appliedRecords;
+    } catch (e) {
+      debugPrint('Error applying synced watch progress: $e');
+      return null;
+    }
+  }
+
+  /// Clears saved resume points so a series restart begins with a clean slate.
+  void restartProgress(MovieDetailsModel movie, {bool notify = true}) {
+    try {
+      final cleanMovie = _sanitizeMovie(movie);
+      if (cleanMovie.services.isEmpty) return;
+      final previous = getByMovie(cleanMovie);
+      final resetAt = _nextUpdatedAt(_latestProgressTimestamp(previous));
+      final reset = WatchedMovieModel(
+        movie: cleanMovie,
+        watchedTime: 0,
+        watchedAt: resetAt,
+        episodes: const [],
+        episodesResetAt: resetAt,
+      );
+      final key = getKeyByMovie(cleanMovie);
+      if (key == null) {
+        box.add(reset);
+      } else {
+        box.put(key, reset);
+      }
+      _rebuildCache();
+      if (notify) _notifyListeners();
+    } catch (e) {
+      debugPrint('Error restarting watch progress: $e');
+    }
+  }
+
   WatchedMovieModel? getByMovie(MovieDetailsModel movie) {
     final movieServiceUrls =
         movie.services.map((service) => service.url.trim()).toSet();
 
     for (final url in movieServiceUrls) {
-      if (_urlCache.containsKey(url)) {
-        return _urlCache[url];
+      final cached = _urlCache[url];
+      if (cached != null && cached.movie.isSeries == movie.isSeries) {
+        return cached;
       }
     }
 
     return box.values.firstWhereOrNull((boxElement) {
       final boxServiceUrls =
           boxElement.movie.services.map((service) => service.url.trim()).toSet();
-      return movieServiceUrls.intersection(boxServiceUrls).isNotEmpty ||
-          boxElement.movie.title.toLowerCase().trim() ==
-              movie.title.toLowerCase().trim();
+      final matchingSource =
+          movieServiceUrls.intersection(boxServiceUrls).isNotEmpty &&
+              boxElement.movie.isSeries == movie.isSeries;
+      final matchingIdentity =
+          WatchProgressRecord.createId(
+                boxElement.movie.title,
+                boxElement.movie.isSeries,
+              ) ==
+              WatchProgressRecord.createId(movie.title, movie.isSeries);
+      return matchingSource || matchingIdentity;
     });
   }
 
@@ -204,19 +300,46 @@ class WatchedService {
       final boxUrls = entry.value.movie.services
           .map((service) => service.url.trim())
           .toSet();
-      if (movieServiceUrls.intersection(boxUrls).isNotEmpty ||
-          entry.value.movie.title.toLowerCase().trim() ==
-              movie.title.toLowerCase().trim()) {
-        return entry.key;
-      }
+      final matchingSource =
+          movieServiceUrls.intersection(boxUrls).isNotEmpty &&
+              entry.value.movie.isSeries == movie.isSeries;
+      final matchingIdentity =
+          WatchProgressRecord.createId(
+                entry.value.movie.title,
+                entry.value.movie.isSeries,
+              ) ==
+              WatchProgressRecord.createId(movie.title, movie.isSeries);
+      if (matchingSource || matchingIdentity) return entry.key;
     }
     return null;
   }
 
   WatchedEpisodeModel? getByEpisode(
-      MovieDetailsModel movie, EpisodeModel episode) {
+    MovieDetailsModel movie,
+    EpisodeModel episode, {
+    int? seasonNumber,
+  }) {
     final watchedMovie = getByMovie(movie);
-    return watchedMovie?.getEpisodeByUrl(episode.url);
+    if (watchedMovie == null) return null;
+    final byUrl = episode.url.trim().isEmpty
+        ? null
+        : watchedMovie.getEpisodeByUrl(episode.url);
+    if (byUrl != null) return byUrl;
+
+    final resolvedSeason = seasonNumber ?? movie.seasons
+        ?.where((season) => season.episodes.any(
+              (candidate) => candidate.number == episode.number &&
+                  (candidate.url == episode.url || candidate.title == episode.title),
+            ))
+        .firstOrNull
+        ?.number;
+    if (resolvedSeason == null) return null;
+    return watchedMovie.episodes
+        ?.where((entry) =>
+            entry.season.number == resolvedSeason &&
+            entry.watchedEpisode.episode.number == episode.number)
+        .map((entry) => entry.watchedEpisode)
+        .firstOrNull;
   }
 
   void removeMovie(MovieDetailsModel movie) {
@@ -235,23 +358,29 @@ class WatchedService {
     }
   }
 
-  void watchMovie(MovieDetailsModel movie, int watchedTime, {bool notify = true}) {
+  void watchMovie(
+    MovieDetailsModel movie,
+    int watchedTime, {
+    bool notify = true,
+    bool resetProgress = false,
+  }) {
     try {
       final cleanMovie = _sanitizeMovie(movie);
       if (cleanMovie.services.isEmpty) return;
 
       final existing = getByMovie(cleanMovie);
-      final effectiveTime = watchedTime > 0
-          ? watchedTime
-          : max(existing?.watchedTime ?? 0, 120);
+      final effectiveTime = resetProgress
+          ? max(0, watchedTime)
+          : (watchedTime > 0 ? watchedTime : existing?.watchedTime ?? 0);
 
       final watchedMovie = WatchedMovieModel(
         movie: cleanMovie,
         watchedTime: effectiveTime,
-        watchedAt: DateTime.now(),
+        watchedAt: _nextUpdatedAt(_latestProgressTimestamp(existing)),
         episodes: existing?.episodes != null
             ? List<WatchedSeasonEpisode>.from(existing!.episodes!)
             : null,
+        episodesResetAt: existing?.episodesResetAt,
       );
       final existingKey = getKeyByMovie(cleanMovie);
       if (existingKey != null) {
@@ -272,6 +401,7 @@ class WatchedService {
     EpisodeModel episode,
     int watchedTime, {
     bool notify = true,
+    bool resetProgress = false,
   }) {
     try {
       final cleanMovie = _sanitizeMovie(movie);
@@ -298,22 +428,34 @@ class WatchedService {
       );
 
       final existing = getByMovie(cleanMovie);
-      final prevEp = existing?.getEpisodeByUrl(cleanEpisode.url);
-      final effectiveTime = watchedTime > 0
-          ? watchedTime
-          : max(prevEp?.watchedTime ?? 0, 60);
+      final byUrl = cleanEpisode.url.trim().isEmpty
+          ? null
+          : existing?.getEpisodeByUrl(cleanEpisode.url);
+      final prevEp = byUrl ??
+          existing?.episodes
+              ?.where((entry) =>
+                  entry.season.number == cleanSeason.number &&
+                  entry.watchedEpisode.episode.number == cleanEpisode.number)
+              .map((entry) => entry.watchedEpisode)
+              .firstOrNull;
+      final effectiveTime = resetProgress
+          ? max(0, watchedTime)
+          : (watchedTime > 0 ? watchedTime : prevEp?.watchedTime ?? 0);
 
       final existingEpisodes = <WatchedSeasonEpisode>[
         ...(existing?.episodes ?? const <WatchedSeasonEpisode>[]),
-      ]..removeWhere((e) =>
-          e.watchedEpisode.episode.url == cleanEpisode.url ||
-          (e.season.number == cleanSeason.number &&
-              e.watchedEpisode.episode.number == cleanEpisode.number));
+      ]..removeWhere((entry) =>
+          (cleanEpisode.url.trim().isNotEmpty &&
+              entry.watchedEpisode.episode.url == cleanEpisode.url) ||
+          (entry.season.number == cleanSeason.number &&
+              entry.watchedEpisode.episode.number == cleanEpisode.number));
 
       final watchedEpisode = WatchedEpisodeModel(
         episode: cleanEpisode,
         watchedTime: effectiveTime,
-        watchedAt: DateTime.now(),
+        watchedAt: _nextUpdatedAt(
+          _latestDate([prevEp?.watchedAt, existing?.episodesResetAt]),
+        ),
       );
 
       existingEpisodes.add(
@@ -326,8 +468,9 @@ class WatchedService {
       final watchedMovie = WatchedMovieModel(
         movie: cleanMovie,
         watchedTime: effectiveTime,
-        watchedAt: DateTime.now(),
+        watchedAt: _nextUpdatedAt(_latestProgressTimestamp(existing)),
         episodes: existingEpisodes,
+        episodesResetAt: existing?.episodesResetAt,
       );
 
       final existingKey = getKeyByMovie(cleanMovie);

@@ -86,14 +86,7 @@ class MovieListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final ageBadge = pvAgeBadgeForMovie(movie);
     final yearText = pvYearForMovie(movie);
-    final isSeries = movie.services.any((s) {
-      final cat = (s.category ?? '').toLowerCase();
-      final url = s.url.toLowerCase();
-      return cat.contains('serial') ||
-          url.contains('/s/') ||
-          url.contains('/serie/') ||
-          url.contains('serial');
-    });
+    final isSeries = movie.isSeries;
 
     return TvFocusable(
       focusNode: focusNode,
@@ -308,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _memoAllCategories = _collectAllCategories(_memoAllUnique);
     }
     final filtered = _applyFilter(_memoAllUnique);
-    _memoPool = filtered.isNotEmpty ? filtered : _memoAllUnique;
+    _memoPool = filtered;
     final showTop10 = _selectedCategory == null && _memoPool.length >= 3;
     _memoTop10 = showTop10 ? _memoPool.take(10).toList() : const [];
     final excludeFromCategories = <String>{
@@ -434,19 +427,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return out;
   }
 
-  bool _isSeriesMovie(MovieModel m) {
-    for (final s in m.services) {
-      final cat = (s.category ?? '').toLowerCase();
-      final url = s.url.toLowerCase();
-      if (cat.contains('serial') ||
-          url.contains('/s/') ||
-          url.contains('/serie/') ||
-          url.contains('serial')) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool _isSeriesMovie(MovieModel movie) => movie.isSeries;
 
   String _cleanCategoryName(String raw) {
     final trimmed = raw.trim();
@@ -526,6 +507,78 @@ class _HomeScreenState extends State<HomeScreen> {
           .toList();
     }
     return list;
+  }
+
+  String _emptyPoolMessage() {
+    if (_selectedCategory != null) {
+      return 'Brak pozycji w kategorii „$_selectedCategory”.';
+    }
+    return switch (_selectedFilter) {
+      _HomeFilter.series => 'Brak seriali do wyświetlenia.',
+      _HomeFilter.movies => 'Brak filmów do wyświetlenia.',
+      _HomeFilter.myList => 'Twoja lista jest pusta.',
+      _HomeFilter.all => 'Brak pozycji do wyświetlenia.',
+    };
+  }
+
+  Widget _buildSourceFailureNotice(
+    List<String> failures, {
+    required bool isWide,
+  }) {
+    return Container(
+      margin: EdgeInsets.fromLTRB(isWide ? 30 : 16, 8, isWide ? 30 : 16, 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF392B13),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.amber.shade800),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: Colors.amber,
+            size: 20,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              'Część źródeł nie odpowiedziała: ${failures.join(', ')}. Wyniki mogą być niepełne. Pociągnij w dół, aby ponowić.',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12.5,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyPoolMessage() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.filter_list_off_rounded,
+              color: Colors.white38,
+              size: 42,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _emptyPoolMessage(),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 15),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   List<String> _collectAllCategories(List<MovieModel> movies) {
@@ -718,9 +771,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
               final allCategories = _memoAllCategories;
               final pool = _memoPool;
-              final heroMovie = pool[_heroSeed % pool.length];
+              final MovieModel? heroMovie = pool.isEmpty
+                  ? null
+                  : pool[_heroSeed % pool.length];
 
-              _previewService.requestPreview(heroMovie);
+              if (heroMovie != null) {
+                _previewService.requestPreview(heroMovie);
+              }
 
               final top10Movies = _memoTop10;
               final showTop10 = top10Movies.isNotEmpty;
@@ -756,27 +813,50 @@ class _HomeScreenState extends State<HomeScreen> {
                               .read<MoviesBloc>()
                               .add(LoadMoviesRequested());
                         },
-                        child: GridView.builder(
-                          padding: EdgeInsets.all(isWide ? 24 : 10),
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: gridCols,
-                            childAspectRatio: 0.67,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                          ),
-                          itemCount: pool.length,
-                          itemBuilder: (context, index) => RepaintBoundary(child: MovieListItem(
-                            movie: pool[index],
-                            focusNode: index == 0 ? _tvNav.homeGridFirstNode : null,
-                            autofocus: DeviceUtils.isTv && index == 0,
-                          )),
-                        ),
+                        child: pool.isEmpty
+                            ? ListView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                children: [
+                                  if (state.sourceFailures.isNotEmpty)
+                                    _buildSourceFailureNotice(
+                                      state.sourceFailures,
+                                      isWide: isWide,
+                                    ),
+                                  SizedBox(
+                                    height: MediaQuery.sizeOf(context).height *
+                                        0.7,
+                                    child: _buildEmptyPoolMessage(),
+                                  ),
+                                ],
+                              )
+                            : GridView.builder(
+                                padding: EdgeInsets.all(isWide ? 24 : 10),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: gridCols,
+                                  childAspectRatio: 0.67,
+                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 12,
+                                ),
+                                itemCount: pool.length,
+                                itemBuilder: (context, index) => RepaintBoundary(
+                                  child: MovieListItem(
+                                    movie: pool[index],
+                                    focusNode: index == 0
+                                        ? _tvNav.homeGridFirstNode
+                                        : null,
+                                    autofocus: DeviceUtils.isWideLayout(context) &&
+                                        index == 0,
+                                  ),
+                                ),
+                              ),
                       ),
                     );
                   }
 
                   final myList = _dedupeMovies(_settingsService.getMyList());
+                  final followedSeries =
+                      _settingsService.getFollowedSeries();
                   return Stack(
                     children: [
                       RefreshIndicator(
@@ -790,7 +870,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         },
                         child: CustomScrollView(
                           controller: _verticalScrollController,
-                          cacheExtent: 400,
+                          cacheExtent: DeviceUtils.isTv ? 160 : 400,
                           slivers: [
                             if (!isWide)
                               SliverToBoxAdapter(
@@ -799,7 +879,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   allCategories,
                                 ),
                               )
-                            else
+                            else if (heroMovie != null)
                               SliverToBoxAdapter(
                                 child: _buildTvHeroBanner(
                                   context,
@@ -808,9 +888,23 @@ class _HomeScreenState extends State<HomeScreen> {
                                   pool,
                                 ),
                               ),
-                            if (!isWide)
+                            if (!isWide && heroMovie != null)
                               SliverToBoxAdapter(
                                 child: _buildHeroBanner(context, heroMovie),
+                              ),
+                            if (state.sourceFailures.isNotEmpty)
+                              SliverToBoxAdapter(
+                                child: _buildSourceFailureNotice(
+                                  state.sourceFailures,
+                                  isWide: isWide,
+                                ),
+                              ),
+                            if (heroMovie == null)
+                              SliverToBoxAdapter(
+                                child: SizedBox(
+                                  height: 240,
+                                  child: _buildEmptyPoolMessage(),
+                                ),
                               ),
                             SliverToBoxAdapter(
                               child: _buildContinueWatchingSection(
@@ -833,6 +927,23 @@ class _HomeScreenState extends State<HomeScreen> {
                                         title: 'Moja lista',
                                         movies: myList,
                                         badgeText: null,
+                                      ),
+                              ),
+                            if (followedSeries.isNotEmpty)
+                              SliverToBoxAdapter(
+                                child: isWide
+                                    ? TvExpandableMovieRow(
+                                        title: 'Obserwowane seriale',
+                                        items: followedSeries
+                                            .map((movie) =>
+                                                TvExpandableRowItem(movie: movie))
+                                            .toList(),
+                                      )
+                                    : _buildHorizontalRow(
+                                        context,
+                                        title: 'Obserwowane seriale',
+                                        movies: followedSeries,
+                                        badgeText: 'Obserwujesz',
                                       ),
                               ),
                             if (showTop10)
@@ -902,7 +1013,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ],
                         ),
                       ),
-                      if (!isWide)
+                      if (!isWide && pool.isNotEmpty)
                         Positioned(
                           right: 16,
                           bottom: 16,
@@ -998,7 +1109,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!DeviceUtils.isTv)
+                        if (!DeviceUtils.isWideLayout(context))
                           CastButton(
                             castFramework: getIt<FlutterCastFramework>(),
                             activeColor: _kNetflixRed,
@@ -1462,7 +1573,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       children: [
                                         TvFocusable(
                                           focusNode: _tvNav.homeHeroPlayNode,
-                                          autofocus: DeviceUtils.isTv,
+                                          autofocus: DeviceUtils.isWideLayout(context),
                                           borderRadius:
                                               BorderRadius.circular(999),
                                           focusScale: 1.04,
@@ -2073,6 +2184,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         url: s.url,
                         title: s.title,
                         imageUrl: s.imageUrl,
+                        isSeries: s.isSeries,
                       ))
                   .toList(),
             );
@@ -2140,6 +2252,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               url: s.url,
                               title: s.title,
                               imageUrl: s.imageUrl,
+                              isSeries: s.isSeries,
                             ))
                         .toList(),
                   );

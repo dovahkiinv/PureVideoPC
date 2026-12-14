@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pointycastle/digests/sha256.dart';
 import 'package:purevideo/core/services/webview_service.dart';
+import 'package:purevideo/core/utils/device_utils.dart';
 
 class PosterCandidate {
   final String url;
@@ -29,8 +30,14 @@ class PosterCacheService {
   PosterCacheService._();
   static final PosterCacheService instance = PosterCacheService._();
 
-  static const int _maxConcurrent = 6;
+  static const int _defaultMaxConcurrent = 6;
   static const int _maxMemoryEntries = 260;
+  static const int _maxMemoryBytes = 64 * 1024 * 1024;
+
+  int get _maxConcurrent => DeviceUtils.isTv ? 3 : _defaultMaxConcurrent;
+  int get _memoryEntryLimit => DeviceUtils.isTv ? 96 : _maxMemoryEntries;
+  int get _memoryByteLimit =>
+      DeviceUtils.isTv ? 32 * 1024 * 1024 : _maxMemoryBytes;
 
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 6),
@@ -42,6 +49,7 @@ class PosterCacheService {
   ));
 
   final LinkedHashMap<String, Uint8List> _memoryCache = LinkedHashMap();
+  int _memoryCacheBytes = 0;
   final Map<String, Future<Uint8List?>> _inFlight = {};
   final Map<String, DateTime> _failedUntil = {};
   final List<_SlotRequest> _waitQueue = [];
@@ -123,11 +131,22 @@ class PosterCacheService {
     return false;
   }
 
+  Uint8List? _getMemory(String key) {
+    final bytes = _memoryCache.remove(key);
+    if (bytes != null) _memoryCache[key] = bytes;
+    return bytes;
+  }
+
   void _putMemory(String key, Uint8List bytes) {
-    _memoryCache.remove(key);
+    final previous = _memoryCache.remove(key);
+    if (previous != null) _memoryCacheBytes -= previous.length;
     _memoryCache[key] = bytes;
-    while (_memoryCache.length > _maxMemoryEntries) {
-      _memoryCache.remove(_memoryCache.keys.first);
+    _memoryCacheBytes += bytes.length;
+    while (_memoryCache.length > _memoryEntryLimit ||
+        _memoryCacheBytes > _memoryByteLimit) {
+      final oldestKey = _memoryCache.keys.first;
+      final oldest = _memoryCache.remove(oldestKey);
+      if (oldest != null) _memoryCacheBytes -= oldest.length;
     }
   }
 
@@ -136,19 +155,13 @@ class PosterCacheService {
     List<PosterCandidate> fallbacks = const [],
   }) {
     if (primaryUrl.isNotEmpty) {
-      final hit = _memoryCache.remove(primaryUrl);
-      if (hit != null) {
-        _memoryCache[primaryUrl] = hit;
-        return hit;
-      }
+      final hit = _getMemory(primaryUrl);
+      if (hit != null) return hit;
     }
     for (final fb in fallbacks) {
       if (fb.url.isEmpty) continue;
-      final hit = _memoryCache.remove(fb.url);
-      if (hit != null) {
-        _memoryCache[fb.url] = hit;
-        return hit;
-      }
+      final hit = _getMemory(fb.url);
+      if (hit != null) return hit;
     }
     return null;
   }
@@ -179,7 +192,7 @@ class PosterCacheService {
     final url = candidate.url.trim();
     if (url.isEmpty || !url.startsWith('http')) return null;
 
-    final mem = _memoryCache[url];
+    final mem = _getMemory(url);
     if (mem != null) return mem;
 
     final failUntil = _failedUntil[url];
@@ -207,7 +220,7 @@ class PosterCacheService {
     await _acquireSlot();
     try {
       // Re-check memory cache after waiting in queue
-      final memAfterWait = _memoryCache[url];
+      final memAfterWait = _getMemory(url);
       if (memAfterWait != null) return memAfterWait;
 
       final reqHeaders = <String, String>{

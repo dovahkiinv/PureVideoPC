@@ -136,7 +136,16 @@ class MovieDetailsBloc extends Bloc<MovieDetailsEvent, MovieDetailsState> {
 
   Future<void> _onLoadMovieDetails(
       LoadMovieDetails event, Emitter<MovieDetailsState> emit) async {
+    var hasResolvedProviderDetails = false;
     try {
+      final preview = MovieDetailsModel.fromMoviePreview(event.movie);
+      if (preview.services.isNotEmpty) {
+        emit(state.copyWith(
+          movie: preview,
+          isLoaded: false,
+        ));
+      }
+
       final services = <ServiceMovieDetailsModel>[];
       final detailsFutures = <Future<ServiceMovieDetailsModel?>>[];
 
@@ -149,13 +158,11 @@ class MovieDetailsBloc extends Bloc<MovieDetailsEvent, MovieDetailsState> {
           : event.movie.services;
       final ekinoMovieEntries = effectiveServices
           .where((s) =>
-              s.service == SupportedService.ekino &&
-              !s.url.toLowerCase().contains('/serie/'))
+              s.service == SupportedService.ekino && !s.isSeriesEntry)
           .toList();
       final primaryEntries = effectiveServices
           .where((s) =>
-              s.service != SupportedService.ekino ||
-              s.url.toLowerCase().contains('/serie/'))
+              s.service != SupportedService.ekino || s.isSeriesEntry)
           .toList();
       _pendingEkinoEntries = ekinoMovieEntries;
 
@@ -209,6 +216,7 @@ class MovieDetailsBloc extends Bloc<MovieDetailsEvent, MovieDetailsState> {
       if (services.isEmpty) {
         throw Exception('Nie udało się pobrać szczegółów z żadnego serwisu');
       }
+      hasResolvedProviderDetails = true;
 
       final MovieDetailsModel movie = MovieDetailsModel(services: services);
       try {
@@ -240,9 +248,12 @@ class MovieDetailsBloc extends Bloc<MovieDetailsEvent, MovieDetailsState> {
         add(ScrapeVideoUrls(movie: movie));
       }
     } catch (e) {
-      emit(state.copyWith(
-        errorMessage: 'Nie udało się załadować szczegółów filmu: $e',
-      ));
+      final errorMessage = 'Nie udało się załadować szczegółów filmu: $e';
+      if (!hasResolvedProviderDetails) {
+        emit(MovieDetailsState(errorMessage: errorMessage));
+      } else {
+        emit(state.copyWith(errorMessage: errorMessage));
+      }
     }
   }
 

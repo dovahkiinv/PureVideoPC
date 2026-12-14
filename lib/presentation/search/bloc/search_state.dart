@@ -16,8 +16,12 @@ class SearchLoading extends SearchState {
 
 class SearchLoaded extends SearchState {
   final List<MovieModel> _results;
+  final List<String> sourceFailures;
 
-  const SearchLoaded(this._results);
+  const SearchLoaded(
+    this._results, {
+    this.sourceFailures = const [],
+  });
 
   @override
   List<MovieModel> get results => _results;

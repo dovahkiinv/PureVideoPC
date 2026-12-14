@@ -135,6 +135,7 @@ class ObejrzyjtoSearchRepository extends SearchRepository {
             imageUrl: imageUrl,
             url: '/watch/$targetVideoId',
             category: 'Filmy',
+            isSeries: false,
           );
         } else {
           final seasonsCount = (titleObj['seasons_count'] as int?) ?? 0;
@@ -153,6 +154,7 @@ class ObejrzyjtoSearchRepository extends SearchRepository {
             imageUrl: imageUrl,
             url: targetUrl,
             category: 'Seriale',
+            isSeries: true,
           );
         }
       } catch (_) {

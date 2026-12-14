@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:purevideo/core/services/app_update_service.dart';
 import 'package:purevideo/core/services/extra_sources_service.dart';
 import 'package:purevideo/core/services/settings_service.dart';
+import 'package:purevideo/core/services/watchlist_sync_service.dart';
 import 'package:purevideo/core/utils/device_utils.dart';
 import 'package:purevideo/core/utils/tv_nav_controller.dart';
 import 'package:purevideo/di/injection_container.dart';
@@ -47,6 +48,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: () => context.pushNamed('accounts'),
               ),
             ],
+          ),
+          const SizedBox(height: 24),
+          AnimatedBuilder(
+            animation: getIt<WatchlistSyncService>(),
+            builder: (context, _) {
+              final syncService = getIt<WatchlistSyncService>();
+              final syncAccountLabel = syncService.email ?? 'Konto';
+              return SettingsSection(
+                title: 'Synchronizacja',
+                items: [
+                  SettingsItem(
+                    icon: Icons.cloud_sync_outlined,
+                    title: 'Moja lista na innych urządzeniach',
+                    subtitle: syncService.isSignedIn
+                        ? '$syncAccountLabel • ${syncService.statusLabel}'
+                        : 'Połącz Android/TV i Windows jednym kontem',
+                    onTap: () => context.pushNamed('watchlist_sync'),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 24),
           SettingsListenable(

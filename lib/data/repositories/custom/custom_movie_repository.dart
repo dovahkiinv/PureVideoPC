@@ -216,6 +216,7 @@ class CustomMovieRepository implements MovieRepository {
               category: href.contains('/serie/')
                   ? 'Popularne seriale'
                   : (src.category.isNotEmpty ? src.category : 'Popularne filmy'),
+              isSeries: href.contains('/serie/'),
             ));
             if (out.length >= 25) break;
           }
@@ -257,6 +258,7 @@ class CustomMovieRepository implements MovieRepository {
         title: media.title,
         imageUrl: media.posterUrl,
         category: '$cat|Źródła dodatkowe',
+        isSeries: media.isSeries,
       ));
     }
 

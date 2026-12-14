@@ -1,7 +1,7 @@
 name: purevideo
 description: ""
 publish_to: "none"
-version: 1.0.113+113
+version: 1.0.114+114
 
 environment:
   sdk: ">=3.1.3 <4.0.0"
@@ -34,6 +34,8 @@ dependencies:
   fast_cached_network_image: ^1.3.3+5
   collection: any
   url_launcher: ^6.3.2
+  mobile_scanner: ^6.0.2
+  qr_flutter: ^4.1.0
   flutter_cast_framework:
     path: packages/flutter_cast_framework
   audio_service: ^0.18.18

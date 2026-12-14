@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -12,8 +13,10 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:pip/pip.dart';
 import 'package:purevideo/core/services/cast_proxy_service.dart';
 import 'package:purevideo/core/services/media_service.dart';
+import 'package:purevideo/core/services/settings_service.dart';
 import 'package:purevideo/core/services/watched_service.dart';
 import 'package:purevideo/core/utils/supported_enum.dart';
+import 'package:purevideo/data/models/link_model.dart';
 import 'package:purevideo/data/models/movie_model.dart';
 import 'package:purevideo/data/repositories/movie_repository.dart';
 import 'package:purevideo/data/repositories/video_source_repository.dart';
@@ -23,8 +26,10 @@ import 'package:purevideo/presentation/player/bloc/player_state.dart';
 
 class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   static const MethodChannel _castChannel = MethodChannel('purevideo/cast');
+  static const MethodChannel _windowChannel = MethodChannel('purevideo/window');
 
   final WatchedService watchedService = getIt();
+  final SettingsService _settingsService = getIt<SettingsService>();
   final CastProxyService _castProxyService = getIt<CastProxyService>();
 
   late final Player _player;
@@ -53,10 +58,14 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   int? _seasonIndex;
   int? _episodeIndex;
   int? _initialSourceIndex;
+  bool _startFromBeginning = false;
+  bool _restartApplied = false;
+  String? _lastAutoMarkedEpisode;
   int _lastSavedSecond = -1;
   int _lastEmittedSecond = -1;
   Duration _latestPosition = Duration.zero;
   bool _localMediaOpened = false;
+  bool? _pendingFullscreenState;
 
   PlayerBloc()
       : super(PlayerState(
@@ -69,6 +78,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     on<SeekTo>(_onSeekTo);
     on<SeekWithDirection>(_onSeekWithDirection);
     on<ChangeVideoSource>(_onChangeVideoSource);
+    on<ChangePlaybackRate>(_onChangePlaybackRate);
     on<ToggleControlsVisibility>(_onToggleControlsVisibility);
     on<ShowControls>(_onShowControls);
     on<HideControls>(_onHideControls);
@@ -89,14 +99,21 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
   bool get _isCastConnected =>
       state.castFramework.castContext.state.value == CastState.connected;
 
-  void _saveWatchedProgress([int? overrideSeconds, bool notify = false]) {
+  void _saveWatchedProgress([
+    int? overrideSeconds,
+    bool notify = false,
+    bool resetProgress = false,
+  ]) {
     if (_movie == null) return;
     try {
       final sec = overrideSeconds ?? _latestPosition.inSeconds;
+      if (sec <= 0 && !resetProgress) return;
       if (_movie!.isSeries &&
           _seasonIndex != null &&
           _episodeIndex != null &&
           _movie!.seasons != null &&
+          _seasonIndex! >= 0 &&
+          _episodeIndex! >= 0 &&
           _seasonIndex! < _movie!.seasons!.length &&
           _episodeIndex! < _movie!.seasons![_seasonIndex!].episodes.length) {
         watchedService.watchEpisode(
@@ -105,17 +122,83 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           _movie!.seasons![_seasonIndex!].episodes[_episodeIndex!],
           sec,
           notify: notify,
+          resetProgress: resetProgress,
         );
       } else {
-        watchedService.watchMovie(_movie!, sec, notify: notify);
+        watchedService.watchMovie(
+          _movie!,
+          sec,
+          notify: notify,
+          resetProgress: resetProgress,
+        );
       }
     } catch (e) {
       debugPrint('Error saving watched progress: $e');
     }
   }
 
+  void _applyStartFromBeginningProgress() {
+    if (!_startFromBeginning || _restartApplied || _movie == null) return;
+    watchedService.restartProgress(_movie!);
+    _restartApplied = true;
+    _saveWatchedProgress(0, false, true);
+  }
+
+  void _markFollowedEpisodeSeenIfComplete(Duration position) {
+    final movie = _movie;
+    final seasonIndex = _seasonIndex;
+    final episodeIndex = _episodeIndex;
+    final duration = state.duration;
+    if (movie == null ||
+        !movie.isSeries ||
+        seasonIndex == null ||
+        episodeIndex == null ||
+        movie.seasons == null ||
+        seasonIndex < 0 ||
+        seasonIndex >= movie.seasons!.length ||
+        episodeIndex < 0 ||
+        episodeIndex >= movie.seasons![seasonIndex].episodes.length ||
+        duration.inSeconds < 60 ||
+        position.inMilliseconds * 10 < duration.inMilliseconds * 9) {
+      return;
+    }
+
+    final season = movie.seasons![seasonIndex];
+    final episode = season.episodes[episodeIndex];
+    final episodeKey = '${movie.title}:${season.number}:${episode.number}';
+    if (_lastAutoMarkedEpisode == episodeKey) return;
+    _lastAutoMarkedEpisode = episodeKey;
+
+    final profileMovie = MovieModel(
+      services: movie.services
+          .map((service) => ServiceMovieModel(
+                service: service.service,
+                url: service.url,
+                title: service.title,
+                imageUrl: service.imageUrl,
+                isSeries: service.isSeries,
+              ))
+          .toList(growable: false),
+    );
+    if (!_settingsService.isFollowingSeries(profileMovie)) return;
+    _settingsService.markFollowedSeriesSeen(
+      profileMovie,
+      seasonNumber: season.number,
+      episodeNumber: episode.number,
+    );
+  }
+
   @override
-  Future<void> close() {
+  Future<void> close() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      try {
+        await _windowChannel.invokeMethod<void>(
+          'setFullscreen',
+          const {'fullscreen': false},
+        );
+      } catch (_) {}
+    }
+
     try {
       _audioSession?.setActive(false);
     } catch (_) {}
@@ -146,7 +229,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
       state.castFramework.castContext.sessionManager.remoteMediaClient
           .onProgressUpdated = null;
     } catch (_) {}
-    return super.close();
+    await super.close();
   }
 
   Future<void> _initMediaKit() async {
@@ -346,6 +429,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           isBuffering: false,
           isPlaying: true,
         ));
+        _resetHideControlsTimer();
       } catch (e) {
         debugPrint('Error resuming local player after cast disconnect: $e');
       }
@@ -360,6 +444,9 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     _seasonIndex = event.seasonIndex;
     _episodeIndex = event.episodeIndex;
     _initialSourceIndex = event.initialSourceIndex;
+    _startFromBeginning = event.startFromBeginning;
+    _restartApplied = false;
+    _lastAutoMarkedEpisode = null;
 
     await _initMediaKit();
     _attachCastListeners();
@@ -519,9 +606,24 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
 
         add(InitializeVideoPlayer(source: selectedSource));
       } else {
+        // Distinguish "the site returned no links at all" from
+        // "links exist but neither Dart nor the Python resolver could
+        // resolve them" – the next screenshot of this message tells
+        // us exactly which branch failed.
+        final videoLinks = movieDetails.videoUrls ?? const <HostLink>[];
+        final linkCount = videoLinks.length;
+        final linkHosts = videoLinks
+            .map((link) => Uri.tryParse(link.url)?.host)
+            .whereType<String>()
+            .where((host) => host.isNotEmpty)
+            .toSet()
+            .join(', ');
+        final hostsLabel = linkHosts.isEmpty ? '' : ' ($linkHosts)';
         emit(state.copyWith(
           isLoading: false,
-          errorMessage: 'Nie znaleziono źródeł odtwarzania',
+          errorMessage: linkCount == 0
+              ? 'Brak linków na stronie – tytuł bez źródeł'
+              : 'Znaleziono $linkCount linków$hostsLabel, lecz nie udało się ich rozwiązać',
         ));
       }
     } catch (e) {
@@ -557,20 +659,28 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
       final Map<String, String> headers = event.source.headers ?? {};
 
       int? watchedPosition;
-      if (_seasonIndex != null && _episodeIndex != null) {
-        final episode =
-            _movie!.seasons![_seasonIndex!].episodes[_episodeIndex!];
-        final watchedEpisode = watchedService.getByEpisode(_movie!, episode);
+      if (_startFromBeginning) {
+        watchedPosition = 0;
+      } else if (_seasonIndex != null &&
+          _episodeIndex != null &&
+          _movie!.seasons != null &&
+          _seasonIndex! >= 0 &&
+          _episodeIndex! >= 0 &&
+          _seasonIndex! < _movie!.seasons!.length &&
+          _episodeIndex! < _movie!.seasons![_seasonIndex!].episodes.length) {
+        final season = _movie!.seasons![_seasonIndex!];
+        final episode = season.episodes[_episodeIndex!];
+        final watchedEpisode = watchedService.getByEpisode(
+          _movie!,
+          episode,
+          seasonNumber: season.number,
+        );
         watchedPosition = watchedEpisode?.watchedTime;
       } else {
         final watchedMovie = watchedService.getByMovie(_movie!);
         watchedPosition = watchedMovie?.watchedTime;
       }
-
-      if (watchedPosition != null && watchedPosition > 0) {
-        _latestPosition = Duration(seconds: watchedPosition);
-      }
-      _saveWatchedProgress(watchedPosition ?? 0);
+      _latestPosition = Duration(seconds: watchedPosition ?? 0);
 
       debugPrint('[PlayerBloc] Opening media: ${event.source.url}');
 
@@ -589,6 +699,8 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           selectedSource: event.source,
           displayState: '',
         ));
+        _applyStartFromBeginningProgress();
+        _resetHideControlsTimer();
         return;
       }
 
@@ -607,6 +719,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
           selectedSource: event.source,
           displayState: 'Przesyłanie na TV...',
         ));
+        _applyStartFromBeginningProgress();
         add(const CastVideo());
         return;
       }
@@ -628,6 +741,8 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         selectedSource: event.source,
         displayState: '',
       ));
+      _applyStartFromBeginningProgress();
+      _resetHideControlsTimer();
     } catch (e) {
       emit(state.copyWith(
         isBuffering: false,
@@ -754,6 +869,21 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     add(InitializeVideoPlayer(source: event.source));
   }
 
+  Future<void> _onChangePlaybackRate(
+    ChangePlaybackRate event,
+    Emitter<PlayerState> emit,
+  ) async {
+    if (state.isCasting || _isCastConnected) return;
+    final rate = event.rate.clamp(0.5, 2.0).toDouble();
+    try {
+      await _player.setRate(rate);
+      emit(state.copyWith(playbackRate: rate));
+      _resetHideControlsTimer();
+    } catch (error) {
+      debugPrint('Unable to change playback speed: $error');
+    }
+  }
+
   Future<void> _onToggleControlsVisibility(
     ToggleControlsVisibility event,
     Emitter<PlayerState> emit,
@@ -804,6 +934,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     Emitter<PlayerState> emit,
   ) async {
     _latestPosition = event.position;
+    _markFollowedEpisodeSeenIfComplete(event.position);
     final curSec = event.position.inSeconds;
     if (curSec > 0 && (curSec - _lastSavedSecond).abs() >= 180) {
       _lastSavedSecond = curSec;
@@ -841,6 +972,18 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     Emitter<PlayerState> emit,
   ) async {
     emit(state.copyWith(isPlaying: event.isPlaying));
+    if (event.isPlaying) {
+      _resetHideControlsTimer();
+    } else {
+      _hideControlsTimer?.cancel();
+      _debounceHideControlsTimer?.cancel();
+      if (!state.isOverlayVisible) {
+        emit(state.copyWith(
+          isOverlayVisible: true,
+          position: _latestPosition,
+        ));
+      }
+    }
     _updateNotification();
   }
 
@@ -909,7 +1052,28 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
     ToggleImmersiveMode event,
     Emitter<PlayerState> emit,
   ) async {
-    emit(state.copyWith(isImersive: !state.isImersive));
+    final currentFullscreen = _pendingFullscreenState ?? state.isImersive;
+    final isFullscreen = !currentFullscreen;
+    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
+    if (isWindows) {
+      _pendingFullscreenState = isFullscreen;
+      try {
+        await _windowChannel.invokeMethod<void>(
+          'setFullscreen',
+          {'fullscreen': isFullscreen},
+        );
+      } catch (error) {
+        if (_pendingFullscreenState == isFullscreen) {
+          _pendingFullscreenState = null;
+        }
+        debugPrint('Unable to change Windows fullscreen mode: $error');
+        return;
+      }
+    }
+    emit(state.copyWith(isImersive: isFullscreen));
+    if (isWindows && _pendingFullscreenState == isFullscreen) {
+      _pendingFullscreenState = null;
+    }
   }
 
   VideoController get controller => _controller;
@@ -1005,6 +1169,7 @@ class PlayerBloc extends Bloc<PlayerEvent, PlayerState> {
         isPlaying: true,
         displayState: '',
       ));
+      _resetHideControlsTimer();
     } catch (e) {
       debugPrint('Error loading media on Cast: $e');
       emit(state.copyWith(

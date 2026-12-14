@@ -246,6 +246,7 @@ class BajeczkiMovieRepository implements MovieRepository {
             title: catName,
             imageUrl: poster,
             category: 'Bajki dla dzieci|Seriale',
+            isSeries: true,
           ));
           break;
         }
@@ -273,6 +274,7 @@ class BajeczkiMovieRepository implements MovieRepository {
           title: title,
           imageUrl: poster,
           category: 'Familijne',
+          isSeries: false,
         ));
       }
     }

@@ -22,13 +22,14 @@ class ServiceMovieModelAdapter extends TypeAdapter<ServiceMovieModel> {
       title: fields[2] as String,
       imageUrl: fields[3] as String,
       category: fields[4] as String?,
+      isSeries: fields[5] as bool?,
     );
   }
 
   @override
   void write(BinaryWriter writer, ServiceMovieModel obj) {
     writer
-      ..writeByte(5)
+      ..writeByte(6)
       ..writeByte(0)
       ..write(obj.service)
       ..writeByte(1)
@@ -38,7 +39,9 @@ class ServiceMovieModelAdapter extends TypeAdapter<ServiceMovieModel> {
       ..writeByte(3)
       ..write(obj.imageUrl)
       ..writeByte(4)
-      ..write(obj.category);
+      ..write(obj.category)
+      ..writeByte(5)
+      ..write(obj.isSeries);
   }
 
   @override

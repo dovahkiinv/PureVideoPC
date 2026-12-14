@@ -10,8 +10,12 @@ class MoviesLoading extends MoviesState {}
 
 class MoviesLoaded extends MoviesState {
   final List<MovieModel> movies;
+  final List<String> sourceFailures;
 
-  const MoviesLoaded(this.movies);
+  const MoviesLoaded(
+    this.movies, {
+    this.sourceFailures = const [],
+  });
 }
 
 class MoviesError extends MoviesState {
